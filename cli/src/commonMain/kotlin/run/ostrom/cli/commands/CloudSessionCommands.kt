@@ -18,6 +18,7 @@ import run.ostrom.cli.waits.age
 import run.ostrom.core.api.models.ServerFeatures
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 // `ostrom cloud list|show|pause|resume|delete`, as TeamCode's `teamcode cloud`, on `/api/v1/cloud/sessions`.
 
@@ -108,15 +109,18 @@ internal fun JsonObject.cloudLine(now: Long): String = listOf(
 ).joinToString("  ")
 
 /**
- * `ostrom cloud list [--status S] [--before ID] [--member ID|LOGIN | --all] [--json]`: your cloud sessions, newest
- * first. `--member` and `--all` list another member's, or every member's (`owner=`, `runners.cloud.sessions.owner.v1`,
- * as TeamCode's `CloudList`); the server answers 403 for anyone but the caller, and its message is let through.
+ * `ostrom cloud list [--status S] [--label K=V]… [--before ID] [--member ID|LOGIN | --all] [--json]`: your cloud
+ * sessions, newest first. `--member` and `--all` list another member's, or every member's (`owner=`,
+ * `runners.cloud.sessions.owner.v1`, as TeamCode's `CloudList`); the server answers 403 for anyone but the caller, and
+ * its message is let through. `--label` lists only the sessions carrying every one of these labels (`label=`,
+ * `runners.cloud.labels.v1`, TeamCode's).
  */
 internal class CloudListCommand(private val dependencies: CliDependencies) : CliktCommand(name = "list") {
     override fun help(context: Context) = "List your cloud sessions, newest first: id, agent, status, repository, age"
 
     private val status by option("--status", help = "Only the sessions in this status")
         .choice(STATUSES.associateWith { it })
+    private val labels by cloudLabelOption()
     private val before by option("--before", help = "The id the previous page ended with (printed when more exist)")
     private val member by option("--member", help = "Another member's sessions (id or login)")
     private val all by option("--all", help = "Every member's sessions").flag()
@@ -127,7 +131,17 @@ internal class CloudListCommand(private val dependencies: CliDependencies) : Cli
     override fun run() {
         if (all && member != null) throw stopWith(ExitCode.USAGE, "ostrom: Use --all or --member, not both.")
         checkMember(member)
+        val parsed = cloudLabels(labels)
         val access = dependencies.cloudAccess(server, org)
+        // An older server ignores `label` and would list every session as if each carried the labels.
+        if (parsed.isNotEmpty()) {
+            dependencies.requireFeature(
+                access.signed.serverUrl,
+                access.signed.token,
+                ServerFeatures.RUNNERS_CLOUD_LABELS,
+                NO_CLOUD_LABELS,
+            )
+        }
         // An older server ignores `owner` and would list the caller's own sessions as if they were the member's.
         val owner = if (all) "all" else member
         if (owner != null) {
@@ -138,9 +152,9 @@ internal class CloudListCommand(private val dependencies: CliDependencies) : Cli
                 NO_SESSIONS_OWNER,
             )
         }
-        val filtered = listOfNotNull(status, before, owner).isNotEmpty()
+        val filtered = listOfNotNull(status, before, owner).isNotEmpty() || parsed.isNotEmpty()
         val page = access.typed("No cloud sessions on ${access.signed.serverUrl}.") {
-            cloudSessions.list(status = status, before = before, owner = owner)
+            cloudSessions.list(status = status, before = before, owner = owner, labels = parsed)
         }
         val items = page.items.map { asJson(it) }
         val console = dependencies.console
@@ -155,7 +169,7 @@ internal class CloudListCommand(private val dependencies: CliDependencies) : Cli
     }
 }
 
-/** `ostrom cloud show ID [--json]`: one cloud session. */
+/** `ostrom cloud show ID [--json]`: one cloud session, with its labels (TeamCode's `Label:` lines). */
 internal class CloudShowCommand(private val dependencies: CliDependencies) : CliktCommand(name = "show") {
     override fun help(context: Context) = "Show a cloud session: agent, status, repository, times, failure"
 
@@ -199,9 +213,15 @@ internal class CloudShowCommand(private val dependencies: CliDependencies) : Cli
             "Ended" to shown.text("endedAt").orEmpty(),
             "Workspace" to deletion.orEmpty(),
             "Failure" to failure.orEmpty().joinToString(": "),
-        ).filter { it.second.isNotEmpty() }
-        rows.forEach { (label, value) -> dependencies.console.out("${label.padEnd(LABEL)}$value\n") }
+        ) + labelRows(shown)
+        rows.filter { it.second.isNotEmpty() }
+            .forEach { (label, value) -> dependencies.console.out("${label.padEnd(LABEL)}$value\n") }
     }
+
+    /** TeamCode's `Label: key=value` lines, sorted by key. */
+    private fun labelRows(shown: JsonObject): List<Pair<String, String>> =
+        shown.child("labels").orEmpty().entries.sortedBy { it.key }
+            .map { (key, value) -> "Label" to "$key=${value.jsonPrimitive.content}" }
 
     private companion object {
         const val LABEL = 13

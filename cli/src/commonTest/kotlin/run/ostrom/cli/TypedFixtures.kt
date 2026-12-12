@@ -14,7 +14,7 @@ private val CLOUD_ORDER = listOf(
     "limits", "updatedAt", "readyAt", "lastActivityAt", "pausedAt", "expiresAt", "terminatedReason",
     "workspaceDeletion", "runnerId", "environment", "profile", "image", "githubAccess", "mode", "effort",
     "permissionBypass", "transferId", "waiting", "automationId", "createdAt", "endedAt", "kind", "host", "createdBy",
-    "launchId",
+    "launchId", "labels",
 )
 
 private val RAW = Regex("""^(\{.*|\[.*|-?[0-9]+(\.[0-9]+)?|true|false|null)$""", RegexOption.DOT_MATCHES_ALL)

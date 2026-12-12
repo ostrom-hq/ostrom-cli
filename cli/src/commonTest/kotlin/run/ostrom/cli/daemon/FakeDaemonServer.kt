@@ -68,6 +68,9 @@ internal class FakeDaemonServer(private val daemonCapability: Boolean = true) : 
     /** Whether the device list marks this device `current` (false: it names none, as for another device's token). */
     var currentDevice = true
 
+    /** The server keeps cloud session labels (`runners.cloud.labels.v1`). */
+    var labelsCapability = false
+
     /** Members waiting for a folder's conversations, handed to the next poll; [answers] holds the daemon's answers. */
     val listings = mutableListOf<DaemonListing>()
     val answers = linkedMapOf<String, DaemonListingAnswer>()
@@ -151,7 +154,8 @@ internal class FakeDaemonServer(private val daemonCapability: Boolean = true) : 
 
     private fun capabilities(): JsonObject {
         val served = listOf("runners.cloud.remote.v1", "runners.cloud.remote.resume.v1") +
-            if (daemonCapability) listOf(DAEMON_CAPABILITY) else emptyList()
+            (if (daemonCapability) listOf(DAEMON_CAPABILITY) else emptyList()) +
+            if (labelsCapability) listOf("runners.cloud.labels.v1") else emptyList()
         return OstromJson.encodeToJsonElement(Capabilities.serializer(), Capabilities(1, "1.4.0", served)).jsonObject
     }
 
