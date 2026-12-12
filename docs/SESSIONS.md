@@ -83,14 +83,14 @@ goes along.
   cloud session's agent gets, asked the same way with the agent token of the launch it opens on the runner channel,
   which the server binds to the session (TeamCode's `HostAgentTools`, with its credential confined to the session):
   the waits (`ostrom`), `ostrom-todo`, `ostrom-workflow`, `ostrom-memory`, `ostrom-artifacts` and `ostrom-sessions`
-  after the same probe, as `ostrom cloud mcp --server <name>` with `OSTROM_URL` and `OSTROM_AGENT_TOKEN` in the agent's
-  environment, plus Claude Code's todo and workflow hooks (`cloud todo-stop`, `todo-context`, `workflow-stop`). The
-  member's own sign-in never reaches the agent: without that binding (`runners.cloud.agent.v1`) it gets none of them.
-  The organisation's MCP servers the member reaches (`GET /api/v1/mcp/servers?mine=true`, on a server that announces
-  `mcp.v1`) go through the host's loopback relay, the one of its model calls, each bridged as `ostrom mcp --session
-  <remote>/<session>.relay --server <name>`; that file holds the relay's address and the agent's capability, privately
-  beside the session's record, and is removed when the host ends. A list, a relay or a file that fails leaves them out,
-  said in the host's output, and the agent starts without them.
+  after the same probe, as the binary's hidden `cloud mcp --server <name>` with `OSTROM_URL` and `OSTROM_AGENT_TOKEN`
+  in the agent's environment, plus Claude Code's todo and workflow hooks (`cloud todo-stop`, `todo-context`,
+  `workflow-stop`). The member's own sign-in never reaches the agent: without that binding (`runners.cloud.agent.v1`)
+  it gets none of them. The organisation's MCP servers the member reaches (`GET /api/v1/mcp/servers?mine=true`, on a
+  server that announces `mcp.v1`) go through the host's loopback relay, the one of its model calls, each bridged as
+  `ostrom mcp --session <remote>/<session>.relay --server <name>`; that file holds the relay's address and the agent's
+  capability, privately beside the session's record, and is removed when the host ends. A list, a relay or a file that
+  fails leaves them out, said in the host's output, and the agent starts without them.
 
 ## A local run as a recipient
 
