@@ -18,6 +18,10 @@ package run.ostrom.cli.relay
  * @property inferenceCredential Where the inference routes take their credential instead of [agentToken]: a cloud
  * runner's execution credential, held and renewed in the runner's memory (`runners.cloud.inference.v1`, TeamCode's
  * `tcex_`); null for a local launch. When it has none, a model call is answered 503 with `Retry-After` and never sent.
+ * @property sessions Whether to relay the calls of the agent's `ostrom-sessions` server (the organization's directory,
+ * messages to other sessions, the owner's devices, starting a session) and let it read what is queued for its session
+ * (`POST /inbox`). Only for a launch that has a cloud session ([agentToken] then acts for that session only, scope
+ * `sessions:session`): never for a launch without one.
  */
 data class RelayConfig(
     val serverUrl: String,
@@ -29,11 +33,12 @@ data class RelayConfig(
     val gateCatalog: String? = null,
     val background: Boolean = false,
     val inferenceCredential: InferenceCredential? = null,
+    val sessions: Boolean = false,
 ) {
     /** Everything but the credential, so that a configuration printed in a log or an error never carries it. */
     override fun toString(): String = "RelayConfig(serverUrl=$serverUrl, agentToken=<redacted>, " +
         "userAgent=$userAgent, launchId=$launchId, mcpServers=$mcpServers, inference=$inference, " +
-        "background=$background)"
+        "background=$background, sessions=$sessions)"
 }
 
 /** The credential of the inference routes, asked for on every model call (TeamCode's `RunnerInference.token`). */

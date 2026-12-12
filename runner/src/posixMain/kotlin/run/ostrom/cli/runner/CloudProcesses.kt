@@ -119,7 +119,7 @@ private fun runner(socket: String, environment: Map<String, String>): Nothing {
             val deliveries = PodDeliveries(HttpDeliveryApi(client, config), terminals, config, ::log)
             val runner = Runner(config, server, terminals, environment, Clock.System, ::log,
                 prepare = preparer(config, server, terminals, gitHub), variables = variables, deliveries = deliveries,
-                servers = HttpCloudServers(client, config.serverUrl),
+                servers = HttpCloudServers(client, config.serverUrl, log = ::log),
                 answers = HttpWaitAnswers(client, config.serverUrl),
                 inference = RelayInferenceProxy.inPod(config, HttpInferenceApi(client, config), environment, ::log),
                 conversation = conversation(client, config, terminals))

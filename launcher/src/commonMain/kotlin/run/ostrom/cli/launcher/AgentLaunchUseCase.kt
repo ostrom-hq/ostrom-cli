@@ -6,6 +6,7 @@ import run.ostrom.cli.launcher.adapters.AgentAdapter
 import run.ostrom.cli.launcher.adapters.AgentLaunch
 import run.ostrom.cli.launcher.adapters.RelayView
 import run.ostrom.cli.launcher.adapters.SessionLayout
+import run.ostrom.cli.launcher.adapters.SessionsServer
 import run.ostrom.cli.launcher.adapters.versionRefusal
 import run.ostrom.cli.platform.CaptureResult
 import run.ostrom.cli.platform.ExecutableFinder
@@ -208,6 +209,8 @@ class AgentLaunchUseCase(private val dependencies: LaunchDependencies, adapters:
         val activity = reads.hooks.activity
         val guidance = reads.hooks.guidance
         val local = reads.hooks.local
+        val sessionTools = reads.hooks.sessions
+        val sessionStarts = reads.hooks.sessionStarts
         val agent = request.agent
         val variables = reads.variables
         val plugin = join(temporary, "plugin")
@@ -234,6 +237,30 @@ class AgentLaunchUseCase(private val dependencies: LaunchDependencies, adapters:
         // signed package's may: its workflow nodes call `ostrom-workflow`)
         val theirs = run.mcpServers.filterNot { it in OWN_MCP }
         val mcp = (listOf(BUILT_IN_MCP) + delivery + publishing + theirs + run.pack?.mcpServers.orEmpty()).distinct()
+        // the launch's own cloud session (TeamCode's local session), listed beside the cloud and remote ones: opened
+        // before the relay, which carries the session tools only for a launch that has one
+        val own = if (run.local) LocalSession.open(dependencies, run.site, run.launch, run.agent) else null
+        return try {
+            val sessions = own?.let {
+                val token = run.launch.agentToken
+                localSessionTools(dependencies.server, token, it, run.sessionTools, run.sessionStarts, run.agent,
+                    dependencies.say)
+            }
+            relayed(run, laid, mcp, own, sessions)
+        } finally {
+            own.closeIfOpen()
+        }
+    }
+
+    /** The agent beside the launch's relay, then the end of the session. */
+    private suspend fun relayed(
+        run: Run,
+        laid: LaidPackage?,
+        mcp: List<String>,
+        own: LocalSession?,
+        sessions: SessionsServer?,
+    ): Int {
+        val files = dependencies.files
         val inference = run.inference
         val settings = RelaySettings(
             run.site.serverUrl,
@@ -244,12 +271,14 @@ class AgentLaunchUseCase(private val dependencies: LaunchDependencies, adapters:
             inference,
             run.pack?.gateCatalog,
             background = run.request.background,
+            sessions = sessions != null,
         )
         return dependencies.relays.start(settings).use { relay ->
             // S2-25: the hooks' capability goes to a private file, the agent's environment only gets its own
             files.write(run.relayTokenFile, relay.token, FileAccess.PRIVATE)
             val launcherEnvironment = environmentOf(run, relay, laid)
-            val prepared = prepare(run, RelayView(relay.url, relay.clientToken, mcp, inference), launcherEnvironment)
+            val view = RelayView(relay.url, relay.clientToken, mcp, inference)
+            val prepared = prepare(run, view, launcherEnvironment, sessions)
             prepared.notes.forEach { dependencies.say("ostrom: $it") }
             // the member's variables go first: Ostrom's own and the agent's always win (their names are refused anyway)
             val held = mutableListOf<String>()
@@ -274,13 +303,7 @@ class AgentLaunchUseCase(private val dependencies: LaunchDependencies, adapters:
                 val settingsFile = join(run.temporary, SessionLayout.SESSION_SETTINGS)
                 files.write(settingsFile, sessionSettings(environment).toString(), FileAccess.PRIVATE)
                 val every = run.site.variable(ALIVE_VARIABLE).orEmpty().toLongOrNull() ?: ALIVE_MILLIS
-                // the launch's own cloud session (TeamCode's local session), listed beside the cloud and remote ones
-                val own = if (run.local) LocalSession.open(dependencies, run.site, run.launch, run.agent) else null
-                try {
-                    runAgent(listOf(run.executable) + prepared.arguments, environment, lifeline, every, delivery, own)
-                } finally {
-                    own.closeIfOpen()
-                }
+                runAgent(listOf(run.executable) + prepared.arguments, environment, lifeline, every, delivery, own)
             } finally {
                 delivery.close()
                 held.forEach(dependencies.say)
@@ -290,12 +313,19 @@ class AgentLaunchUseCase(private val dependencies: LaunchDependencies, adapters:
         }
     }
 
-    private fun prepare(run: Run, relay: RelayView, environment: Map<String, String?>): AgentLaunch {
+    private fun prepare(
+        run: Run,
+        relay: RelayView,
+        environment: Map<String, String?>,
+        sessions: SessionsServer?,
+    ): AgentLaunch {
         val block = dependencies.files.read(join(run.plugin, "ostrom", "AGENTS-block.md")).orEmpty()
         val context = if (run.pack == null) block else "$block\n${run.pack.context}\n"
         val memory = if (run.memory) "$context\n${SessionLayout.MEMORY_INSTRUCTIONS}\n" else context
         val delivery = if (run.workflowDelivery) "$memory\n${SessionLayout.WORKFLOW_INSTRUCTIONS}\n" else memory
-        val rules = if (run.artifacts) "$delivery\n${SessionLayout.ARTIFACTS_INSTRUCTIONS}\n" else delivery
+        val published = if (run.artifacts) "$delivery\n${SessionLayout.ARTIFACTS_INSTRUCTIONS}\n" else delivery
+        val told = if (sessions != null) "$published\n${SessionLayout.SESSIONS_INSTRUCTIONS}\n" else published
+        val rules = if (sessions?.inbox == true) "$told\n${SessionLayout.SESSIONS_INBOX}\n" else told
         val model = run.request.model?.let { listOf("--model", it) }.orEmpty()
         val arguments = beforeSeparator(run.request.arguments, model)
         val layout = SessionLayout(
@@ -321,6 +351,7 @@ class AgentLaunchUseCase(private val dependencies: LaunchDependencies, adapters:
             teamHooks = run.teamHooks,
             activity = run.activity,
             guidance = run.guidance,
+            sessions = sessions,
         )
         return try {
             run.adapter.prepare(layout, dependencies.files)

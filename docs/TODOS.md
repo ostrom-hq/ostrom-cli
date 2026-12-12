@@ -67,7 +67,10 @@ opens the `stop`, `hook-error` and `context` routes.
 When the session also holds its stop for a wait's answer (`waits.wake.v1`, Claude Code), the two are one Stop hook,
 `ostrom hook todo-stop` with its wake argument, as TeamCode's: Claude Code runs an event's hooks side by side, so the
 todo decides first, and only a stop it lets pass goes on to `ostrom hook wake`'s hold, on the same event (timeout
-86400 s).
+86400 s). A stop the todo blocks is never held, but what is already queued for the session (messages from other
+sessions, a late answer) goes after the todo's reason, read once through the relay's `POST /inbox` (TeamCode's
+`TodoStop.pending`, [SESSIONS.md](SESSIONS.md#a-local-run-as-a-recipient)); a cloud session's Stop hook never reads
+it, the queue being its runner's.
 
 `ostrom hook todo-context` is the SessionStart hook for `compact` and `resume`: it gives the agent the reference, the
 list and the next item again (`additionalContext`), nothing at any other start or on any failure.

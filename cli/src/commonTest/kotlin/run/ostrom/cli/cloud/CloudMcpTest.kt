@@ -122,10 +122,32 @@ class CloudMcpTest : CliKit() {
     }
 
     @Test
-    fun onlyTheTodoAndTheMemoryAreServedHere() {
+    fun theSessionToolsAreServedHereWithTheirSessionTheirCallsMadeToTheServer() {
+        val session = listOf("--server", "ostrom-sessions", "--cloud-session", "s-1", "--starts", "--agent", "claude")
+        val code = serve(
+            agent,
+            session,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""",
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_sessions","arguments":{}}}""",
+            answer = """{"items":[{"id":"s-1","name":"Me","ownerId":"m1","createdAt":"2027-01-15T08:00:00Z"}]}""",
+        )
+        assertEquals(0, code)
+        assertTrue("start_session" in console.out && "list_messages" !in console.out, console.out.toString())
+        assertTrue("thisSession" in console.out, console.out.toString())
+        val read = sent.single()
+        assertEquals("/api/v1/cloud/sessions", read.url.encodedPath)
+        assertEquals("scope=org&limit=20", read.url.encodedQuery)
+        assertEquals("Bearer agent-token", read.headers[HttpHeaders.Authorization])
+        assertEquals(2, serve(agent, listOf("--server", "ostrom-sessions")))
+        assertTrue("no valid --cloud-session" in console.err)
+    }
+
+    @Test
+    fun onlyTheTodoTheMemoryAndTheSessionToolsAreServedHere() {
         val mcp = CloudMcp(FakeEnvironment(agent), console, client("{}"), "1.2.3") { null }
         val http = ServerHttp(client("{}"), "https://ostrom.example")
         assertFailsWith<IllegalStateException> { mcp.dispatcher("ostrom-artifacts", http, "t") }
+        assertFailsWith<IllegalStateException> { mcp.dispatcher("ostrom-sessions", http, "t") }
     }
 
     @Test

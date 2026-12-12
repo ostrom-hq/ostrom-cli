@@ -108,6 +108,14 @@ class RunnerCloudMcpTest {
         )
     }
 
+    @Test
+    fun theSessionToolsAreToldTheRunnersCloudSessionAndWhetherItStartsSessions() = runTest {
+        val answered = setOf(CloudMcpSession.SESSIONS, CloudMcpSession.SESSIONS_STARTS)
+        val environment = firstEnvironment(RunnerLaunch.Opened("L-1", "t"), CloudServers { answered })
+        val arguments = environment[CloudMcpSession.ARGUMENTS_VARIABLE].orEmpty()
+        assertTrue(""""--cloud-session","${config.sessionId}","--starts","--agent","claude"""" in arguments, arguments)
+    }
+
     private fun stops(settings: String?, event: String = "Stop"): List<String> =
         Json.parseToJsonElement(settings.orEmpty()).jsonObject.getValue("hooks").jsonObject[event]?.jsonArray.orEmpty()
             .flatMap { it.jsonObject.getValue("hooks").jsonArray }

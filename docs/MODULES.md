@@ -17,6 +17,7 @@ all Ostrom repositories are in `ostrom-core/docs/CONVENTIONS.md`; this page only
 | `relay` | `run.ostrom.cli.relay` | the launch's local relay on `127.0.0.1` (Ktor CIO): hooks, MCP and inference reach Ostrom through it | `platform` |
 | `todo` | `run.ostrom.cli.todo` | the session todo's `ostrom-todo` MCP server (`ostrom mcp --server ostrom-todo`, served in-process), its checks run on this machine (`gh`, a shell command), and its hooks (`ostrom hook todo-stop\|todo-context`): [TODOS.md](TODOS.md) | `platform`, `mcp`, ostrom-core `api` |
 | `memory` | `run.ostrom.cli.memory` | the agent memory's `ostrom-memory` MCP server (`ostrom mcp --server ostrom-memory`, served in-process): the index in its instructions, the six `memory_*` tools: [MEMORY.md](MEMORY.md) | `platform`, `mcp`, ostrom-core `api` |
+| `sessions` | `run.ostrom.cli.sessions` | the session tools' `ostrom-sessions` MCP server (`ostrom mcp --server ostrom-sessions --cloud-session <id>`, served in-process): `list_sessions`, `send_message`, `list_devices`, `start_session`, `list_messages`: [SESSIONS.md](SESSIONS.md) | `platform`, `mcp` |
 | `cli` | `run.ostrom.cli` | the command tree (Clikt), `main`, the wiring (`CliDependencies`), the executable | all of the above |
 
 Rules that keep the binary fast and the modules apart:
@@ -128,7 +129,12 @@ alternative: a second private file for `ostrom wait`, which a command of the age
   `GET …/context`) take the hooks' capability only ([TODOS.md](TODOS.md)). The memory routes `ostrom-memory` calls (`GET
   /api/v1/memory/index|search|{id}`, `POST /api/v1/memory`, `PATCH|DELETE /api/v1/memory/{id}`, an id of one plain
   segment, never a person's routes: proposals, curation, reviews, superseded, restore) take the agent's capability only,
-  and go with `x-ostrom-origin: agent` set by the relay ([MEMORY.md](MEMORY.md)). Coming soon on the
+  and go with `x-ostrom-origin: agent` set by the relay ([MEMORY.md](MEMORY.md)). The routes `ostrom-sessions` calls
+  (`GET /api/v1/cloud/sessions` with `scope=org` only, `GET /api/v1/devices` with its details only,
+  `POST /api/v1/cloud/sessions` with at most one `Idempotency-Key`, `POST /api/v1/cloud/sessions/{id}/agent-messages`)
+  take the agent's capability only, and are mounted only for a launch whose local session has the session tools; the
+  relay's own `POST /inbox` reads what is queued for the session (`POST /api/v1/waits/wake` with `waitMillis` 0), for
+  the hooks' capability and, with the session tools, the agent's ([SESSIONS.md](SESSIONS.md)). Coming soon on the
   server: ostrom-server `main` does not serve `/api/v1/notifications` nor `/api/v1/checks` yet (ostrom-core's
   `api/contract/served-routes.txt`); the sessions and the signed policy are served since ostrom-server d9301e4.
 - Whether the agent works or waits for a person (TeamCode's "Waiting for a person", `sessions.activity.v1`):

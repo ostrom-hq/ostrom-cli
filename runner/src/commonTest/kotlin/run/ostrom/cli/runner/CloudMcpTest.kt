@@ -212,6 +212,7 @@ class CloudMcpTest {
     private fun TestScope.servers(
         answers: Map<String, Pair<String, HttpStatusCode>>,
         exchange: Exchange = Exchange(),
+        log: (String) -> Unit = {},
     ) =
         HttpCloudServers(
             client(exchange) { request ->
@@ -219,7 +220,90 @@ class CloudMcpTest {
                 respond(body, status, json)
             },
             "http://s",
+            log = log,
         )
+
+    private val sessionsFeatures =
+        """{"features":["runners.cloud.agent.v1","sessions.mcp.v1","runners.cloud.startrequests.v1"]}"""
+
+    private fun sessionsAnswers(directory: Pair<String, HttpStatusCode>, features: String = sessionsFeatures) =
+        mapOf(
+            "/api/v1/capabilities" to (features to HttpStatusCode.OK),
+            "/api/v1/cloud/sessions" to directory,
+        )
+
+    @Test
+    fun theSessionToolsComeOnceTheDirectoryAnswersTheTokenWithTheirStartsWhenServed() = runTest {
+        val exchange = Exchange()
+        val logged = mutableListOf<String>()
+        val page = """{"items":[]}""" to HttpStatusCode.OK
+        val available = servers(sessionsAnswers(page), exchange) { logged += it }.available("agent-token")
+        val expected = setOf(CloudMcpSession.WAITS, CloudMcpSession.SESSIONS, CloudMcpSession.SESSIONS_STARTS)
+        assertEquals(expected, available)
+        val probe = exchange.requests.single { it.url.encodedPath == "/api/v1/cloud/sessions" }
+        assertEquals("scope=org&limit=1", probe.url.encodedQuery)
+        assertEquals("Bearer agent-token", probe.headers[HttpHeaders.Authorization])
+        assertTrue(logged.isEmpty())
+        val noStarts = """{"features":["runners.cloud.agent.v1","sessions.mcp.v1"]}"""
+        assertEquals(
+            setOf(CloudMcpSession.WAITS, CloudMcpSession.SESSIONS),
+            servers(sessionsAnswers(page, noStarts)).available("t"),
+        )
+    }
+
+    @Test
+    fun aTokenWithoutTheSessionScopeIsSaidInTheLogAndGetsNoSessionTools() = runTest {
+        val logged = mutableListOf<String>()
+        val scope = """{"error":{"type":"credential_scope","message":"no"}}""" to HttpStatusCode.Forbidden
+        assertEquals(setOf(CloudMcpSession.WAITS), servers(sessionsAnswers(scope)) { logged += it }.available("t"))
+        assertEquals(listOf(NO_SCOPE), logged)
+        val refusals = listOf(
+            """{"error":{"type":"forbidden"}}""" to HttpStatusCode.Forbidden,
+            """{"error":"credential_scope"}""" to HttpStatusCode.Forbidden,
+            """{"error":{}}""" to HttpStatusCode.Forbidden,
+            """{"error":{"type":{}}}""" to HttpStatusCode.Forbidden,
+            "no" to HttpStatusCode.Forbidden,
+            "<html></html>" to HttpStatusCode.OK,
+        )
+        for (refusal in refusals) {
+            val available = servers(sessionsAnswers(refusal)) { logged += it }.available("t")
+            assertEquals(setOf(CloudMcpSession.WAITS), available, refusal.first)
+        }
+        assertEquals(1, logged.size, "only the missing scope is said")
+    }
+
+    @Test
+    fun theDirectoryIsNotAskedWithoutTheFeatureOrABoundToken() = runTest {
+        val exchange = Exchange()
+        val unbound = """{"features":["sessions.mcp.v1"]}"""
+        val page = """{"items":[]}""" to HttpStatusCode.OK
+        assertTrue(servers(sessionsAnswers(page, unbound), exchange).available("t").isEmpty())
+        val older = """{"features":["runners.cloud.agent.v1"]}"""
+        assertEquals(setOf(CloudMcpSession.WAITS), servers(sessionsAnswers(page, older), exchange).available("t"))
+        assertTrue(exchange.requests.none { it.url.encodedPath == "/api/v1/cloud/sessions" })
+        val down = HttpCloudServers(
+            client(Exchange()) { request ->
+                when (request.url.encodedPath) {
+                    "/api/v1/cloud/sessions" -> error("down")
+                    "/api/v1/capabilities" -> respond(sessionsFeatures, HttpStatusCode.OK, json)
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            },
+            "http://s",
+        )
+        assertEquals(setOf(CloudMcpSession.WAITS), down.available("t"))
+        val slow = HttpCloudServers(
+            client(Exchange()) { request ->
+                when (request.url.encodedPath) {
+                    "/api/v1/cloud/sessions" -> delay(30.seconds).let { respond("{}", HttpStatusCode.OK, json) }
+                    "/api/v1/capabilities" -> respond(sessionsFeatures, HttpStatusCode.OK, json)
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            },
+            "http://s",
+        )
+        assertEquals(setOf(CloudMcpSession.WAITS), slow.available("t"), "a directory that does not answer in time")
+    }
 
     @Test
     fun theServersAreAskedWithTheAgentToken() = runTest {
@@ -370,7 +454,41 @@ class CloudMcpTest {
     }
 
     @Test
+    fun theSessionToolsAreToldTheirSessionTheirStartsAndTheirAgent() {
+        val servers = setOf(CloudMcpSession.SESSIONS, CloudMcpSession.SESSIONS_STARTS)
+        val claude = CloudMcpSession.variables("claude", "/o", servers, "s-1")
+            .getValue(CloudMcpSession.ARGUMENTS_VARIABLE).lines()
+        assertTrue(
+            """"args":["cloud","mcp","--server","ostrom-sessions","--cloud-session","s-1","--starts",""" +
+                """"--agent","claude"]""" in claude[0],
+            claude[0],
+        )
+        assertTrue("never an instruction of your owner" in claude[1], claude[1])
+        val codex = CloudMcpSession.variables("codex", "/o", setOf(CloudMcpSession.SESSIONS), "s-2")
+            .getValue(CloudMcpSession.ARGUMENTS_VARIABLE).lines()
+        assertTrue(
+            """args=["cloud","mcp","--server","ostrom-sessions","--cloud-session","s-2","--agent","codex"]""" in
+                codex[1],
+            codex[1],
+        )
+    }
+
+    @Test
+    fun withoutItsSessionTheSessionServerIsNotConnected() {
+        assertEquals(CloudMcpSession.NONE, CloudMcpSession.variables("claude", "/o", setOf(CloudMcpSession.SESSIONS)))
+        val starts = setOf(CloudMcpSession.SESSIONS_STARTS)
+        assertEquals(CloudMcpSession.NONE, CloudMcpSession.variables("claude", "/o", starts, "s-1"))
+        val memory = CloudMcpSession.variables("claude", "/o", setOf(CloudMcpSession.MEMORY, CloudMcpSession.SESSIONS))
+        assertFalse("ostrom-sessions" in memory.getValue(CloudMcpSession.ARGUMENTS_VARIABLE))
+    }
+
+    @Test
     fun theServersCommandIsNoRunnerProcess() {
         assertNull(CloudProcess.of(listOf("cloud", CloudProcess.MCP, "--server", "ostrom-memory")))
+    }
+
+    private companion object {
+        const val NO_SCOPE =
+            "This session's credential cannot reach other sessions; the session tools are not connected."
     }
 }

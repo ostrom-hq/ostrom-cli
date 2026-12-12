@@ -54,6 +54,7 @@ class RelayStarter(private val starter: LocalRelayStarter) : SessionRelayStarter
                 inference = settings.inference,
                 gateCatalog = settings.gateCatalog,
                 background = settings.background,
+                sessions = settings.sessions,
             ),
         )
         return object : SessionRelay {

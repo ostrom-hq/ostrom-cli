@@ -62,6 +62,18 @@ const val SESSIONS_LABELS = "sessions.labels.v1"
 const val CAPACITY_PACING = "capacity.pacing.v1"
 
 /**
+ * The feature key of the session tools (`ServerFeatures.SESSIONS_MCP` of ostrom-core, ostrom-core#319): the
+ * `ostrom-sessions` MCP server of a launch that has a local session. The launcher depends on no other module.
+ */
+const val SESSIONS_MCP = "sessions.mcp.v1"
+
+/**
+ * The feature key of sessions started by a session (`ServerFeatures.RUNNERS_CLOUD_START_REQUESTS` of ostrom-core):
+ * `ostrom-sessions` then offers `start_session`.
+ */
+const val RUNNERS_CLOUD_START_REQUESTS = "runners.cloud.startrequests.v1"
+
+/**
  * The hooks a session runs besides Ostrom's own.
  *
  * @property waitsWake The server holds the Stop hook for a wait's answer ([WAITS_WAKE]), for Claude Code only.
@@ -78,6 +90,9 @@ const val CAPACITY_PACING = "capacity.pacing.v1"
  * for Claude Code and Codex.
  * @property local The launch opens its local session ([LocalSession], [RUNNERS_CLOUD_LOCAL]), for Claude Code and
  * Codex.
+ * @property sessions The server serves the session tools ([SESSIONS_MCP]): a launch whose local session opened, and
+ * whose agent token reads the organization's directory, connects `ostrom-sessions`.
+ * @property sessionStarts The server starts sessions from a session ([RUNNERS_CLOUD_START_REQUESTS]).
  */
 @Suppress("LongParameterList") // one flag per hook family the server serves
 internal class LaunchHooks(
@@ -90,6 +105,8 @@ internal class LaunchHooks(
     val activity: Boolean = false,
     val guidance: Boolean = false,
     val local: Boolean = false,
+    val sessions: Boolean = false,
+    val sessionStarts: Boolean = false,
 )
 
 /**
@@ -313,6 +330,8 @@ internal class LaunchCalls(private val dependencies: LaunchDependencies) {
                 // the same two agents read the advice as their hooks' additional context (TeamCode's)
                 guidance = request.guidance && CAPACITY_PACING in served,
                 local = LocalSession.wanted(request.agent, served),
+                sessions = SESSIONS_MCP in served,
+                sessionStarts = RUNNERS_CLOUD_START_REQUESTS in served,
             )
             LaunchReads(pack, read, servers, inference.await(), launchHooks, given.variables)
         }

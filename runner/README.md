@@ -227,19 +227,22 @@ agent can change their folder), each item's files in chunks, then one result per
   the pod's log, with counts only, and the agent starts with what is installed. Each kind takes 60 s at most; the
   runner heartbeats (unready) meanwhile.
 
-## Ostrom's MCP servers (`ostrom`, `ostrom-todo`, `ostrom-memory`, `ostrom-workflow`, `ostrom-artifacts`)
+## Ostrom's MCP servers (`ostrom`, `ostrom-todo`, `ostrom-memory`, `ostrom-workflow`, `ostrom-artifacts`, `ostrom-sessions`)
 
 Once the launch is open, the runner asks the server, with the launch's agent token and 20 s at most, which of Ostrom's
 MCP servers the agent gets, as TeamCode's runner asks with `tcex_`: `ostrom-artifacts` when the publication policy
 answers `canPublish` (`GET /api/v1/artifacts/policy`), `ostrom-memory` when the memory answers the token
 (`GET /api/v1/memory/index?limit=1`), and from the features the server announces (`GET /api/v1/capabilities`), as
 `ostrom run` reads them: the waits (`ostrom`) whenever it answers, `ostrom-todo` with `todos.v1`, `ostrom-workflow`
-with `workflows.deliver.v1`. It heartbeats (unready) meanwhile. Claude Code and Codex get each one as
+with `workflows.deliver.v1`, and `ostrom-sessions` with `sessions.mcp.v1` once a read of the directory answers the
+token (`GET /api/v1/cloud/sessions?scope=org&limit=1`; a `403 credential_scope` is written in the log), told
+`--cloud-session` with the runner's session, `--agent` with its agent, and `--starts` with
+`runners.cloud.startrequests.v1` ([SESSIONS.md](../docs/SESSIONS.md)). It heartbeats (unready) meanwhile. Claude Code and Codex get each one as
 `ostrom cloud mcp --server <name>`, a stdio server of the binary in the agent's container that reaches
 `$OSTROM_URL` with `$OSTROM_AGENT_TOKEN` (already in the agent's environment) directly, so it works under the
 Kubernetes and the Docker drivers alike: `ostrom-artifacts`, `ostrom` and `ostrom-workflow` are forwarded to
-`/api/v1/artifacts/mcp`, `/api/v1/waits/mcp` and `/api/v1/workflows/mcp`; `ostrom-memory` and `ostrom-todo` are the
-memory's and the todo's tools of `ostrom run`, their calls made to the server instead of a local relay (the todo's
+`/api/v1/artifacts/mcp`, `/api/v1/waits/mcp` and `/api/v1/workflows/mcp`; `ostrom-memory`, `ostrom-todo` and
+`ostrom-sessions` are the memory's, the todo's and the session tools of `ostrom run`, their calls made to the server instead of a local relay (the todo's
 checks run in the agent's container). No session id is sent: the server binds a cloud launch's agent token to its
 cloud session (ostrom-server#539), as TeamCode binds its `tcex_`.
 
