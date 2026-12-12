@@ -87,7 +87,8 @@ A launch reads the server's capabilities; only when it announces `todos.v1` does
 
 In a cloud session ([runner/README.md](../runner/README.md)), Claude Code alone gets the same hooks, the binary's
 hidden `cloud todo-stop` (150 s, never held: no `--wake`) and `cloud todo-context`, added by the runner when
-`ostrom-todo` is connected; they reach the server with the launch's agent token instead of a relay.
+`ostrom-todo` is connected; they reach the server with the launch's agent token instead of a relay. A remote
+session's host (`ostrom remote host`) connects them the same way ([SESSIONS.md](SESSIONS.md#how-the-tools-reach-an-agent)).
 
 Without `todos.v1` (an older server, or one that cannot say) nothing of the todo is offered and no hook is installed.
 

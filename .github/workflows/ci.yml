@@ -162,11 +162,13 @@ jobs:
       # Measured again on main at bfd4a197 (cli#240, the device daemon; run 43768258503): linuxX64 19.77 MB, ostrom.exe
       # 22.53, linuxArm64 16.97. Each budget is the next whole MB with at least 0.75 MB of room, the smallest margin
       # these budgets have had (ostrom.exe 20.25 under 21): 21 MB, Windows 24 (23 left 0.47).
+      # Windows 25 from 12/12: the remote host's agent tools (cli#249) bring ostrom.exe from 23.97 (cli#248) to 24.05;
+      # 25 leaves 0.95 by the same rule. linuxX64 stays at 21 (20.75).
       - name: Start-up (15 ms median, 20 ms p95, 40 ms for a git push), first start, memory and binary sizes
         run: >-
           python3 scripts/measure.py --label linuxX64 --max-push-ms 40
           --binary cli/build/bin/linuxX64/releaseExecutable/ostrom.kexe
-          --sizes cli/build/bin/*/releaseExecutable/ostrom.* --max-size-mb 21 --size-budget mingwX64=24
+          --sizes cli/build/bin/*/releaseExecutable/ostrom.* --max-size-mb 21 --size-budget mingwX64=25
           --max-hook-p95-ms 20 --max-version-p95-ms 30 --max-cold-ms 300 --max-hook-memory-mb 25
       # The hooks of a managed installation (`ostrom install`) name its launcher, which checks the selected payload
       # before running it. Hashing the whole payload on every launch cost 388-514 ms on macOS (15/11, #211's binary);

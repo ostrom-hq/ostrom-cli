@@ -44,6 +44,7 @@ import run.ostrom.cli.relay.LocalRelayStarterImpl
 import run.ostrom.cli.relay.RelayConfig
 import run.ostrom.cli.runner.ConversationLoop
 import run.ostrom.cli.runner.ExecutionEndedException
+import run.ostrom.cli.runner.HttpCloudServers
 import run.ostrom.cli.runner.HttpServerApi
 import run.ostrom.cli.runner.ProcessStarter
 import run.ostrom.cli.runner.RunnerConfig
@@ -119,9 +120,11 @@ internal class HostedSession(val epoch: Long, val name: String, val permissionMo
  * lifecycle ([ConversationLoop]: heartbeats, drain and checkpoint on a pause) and its agent ([ConversationHost]),
  * called with the owner's own sign-in and the session's epoch instead of a pod's token (TeamCode's
  * `hostRemoteSession`). The agent's model calls go through a loopback relay under the launch the host opens on the
- * runner channel, as under `ostrom run`. SIGINT or SIGTERM asks the server for a pause: the agent finishes its turn,
- * the host checkpoints and exits.
+ * runner channel, as under `ostrom run`. The agent gets Ostrom's MCP servers as in a cloud session, and the
+ * organisation's through the same relay ([RemoteAgentTools], TeamCode's `HostAgentTools`). SIGINT or SIGTERM asks the
+ * server for a pause: the agent finishes its turn, the host checkpoints and exits.
  *
+ * @param features What the server serves, as the command's feature check read it.
  * @return The exit code.
  */
 @Suppress("LongParameterList") // the command's context, the session and the machine
@@ -132,6 +135,7 @@ internal suspend fun hostRemoteSession(
     sessions: RemoteSessions,
     ports: RemoteHostPorts,
     report: (String) -> Unit,
+    features: List<String>,
     acceptedEpoch: Long? = null,
 ): Int {
     val processes = ports.processes
@@ -161,7 +165,7 @@ internal suspend fun hostRemoteSession(
             workspace = record.directory,
             mode = RunnerConfig.CONVERSATION_MODE,
         )
-        RemoteExecution(dependencies, access, record, sessions, ports, report, client, config, processes)
+        RemoteExecution(dependencies, access, record, sessions, ports, report, client, config, processes, features)
             .run(hosted.permissionMode)
     } finally {
         withContext(NonCancellable) { client.close() }
@@ -180,6 +184,7 @@ private class RemoteExecution(
     private val client: HttpClient,
     private val config: RunnerConfig,
     private val starter: ProcessStarter,
+    private val features: List<String>,
 ) {
     suspend fun run(permissionMode: String?): Int = coroutineScope {
         val server = HttpServerApi(client, config, this)
@@ -206,9 +211,10 @@ private class RemoteExecution(
         var relay: LocalRelay? = null
         try {
             val agent = try {
-                val (started, inference) = inference(launch)
+                val tools = tools(launch)
+                val (started, inference) = inference(launch, tools.team)
                 relay = started
-                agent(inference, permissionMode)
+                agent(inference, permissionMode, mount(launch, tools, started))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -223,16 +229,21 @@ private class RemoteExecution(
         } finally {
             withContext(NonCancellable) {
                 relay?.close()
+                sessions.forgetRelay(record.sessionId)
                 endLaunch(launch)
             }
         }
     }
 
-    /** The agent, in the session's directory with this process's environment less Ostrom's own and [inference]. */
-    private fun agent(inference: Map<String, String?>, permissionMode: String?): ConversationHost {
+    /**
+     * The agent, in the session's directory with this process's environment less Ostrom's own, [inference] and its
+     * tools ([mount]).
+     */
+    private fun agent(inference: Map<String, String?>, permissionMode: String?, mount: RemoteMount): ConversationHost {
         val removed = inference.filterValues { it == null }.keys
         val inherited = ports.environment().filterKeys { !it.startsWith(OSTROM_PREFIX) && it !in removed }
-        val environment = inherited + inference.mapNotNull { (name, value) -> value?.let { name to it } }
+        val environment = inherited + inference.mapNotNull { (name, value) -> value?.let { name to it } } +
+            mount.environment
         val processes = ExecProcesses(starter, environment)
         return ConversationHost(
             channel = HttpAgentChannel(client, config.serverUrl, { config.token }, record.sessionId, config.epoch),
@@ -242,9 +253,47 @@ private class RemoteExecution(
             clientVersion = BuildInfo.VERSION,
             log = report,
             version = { kind -> ConversationLaunch.version(processes::start, kind, record.directory) },
+            launchCommand = mount::command,
             permissionMode = permissionMode,
             uploads = uploads(record.sessionId),
         )
+    }
+
+    /**
+     * The MCP servers of the agent ([remoteAgentTools], TeamCode's `HostAgentTools`): Ostrom's own as a cloud session's
+     * runner asks for them, with the launch's agent token, and the organisation's as the member's sign-in lists them.
+     */
+    private suspend fun tools(launch: RunnerLaunch.Opened): RemoteAgentTools {
+        val own = HttpCloudServers(client, config.serverUrl, TOOLS_LIMIT, report)
+        return remoteAgentTools(
+            record.agent,
+            dependencies.executable,
+            { own.available(launch.agentToken) },
+            { teamMcpServers(access, features, report) },
+            report,
+        )
+    }
+
+    /**
+     * The agent's start with [tools]: the organisation's servers only through a running [relay], whose settings the
+     * bridges read; settings that cannot be written start the agent without them.
+     */
+    private fun mount(launch: RunnerLaunch.Opened, tools: RemoteAgentTools, relay: LocalRelay?): RemoteMount {
+        val settings = if (relay == null || tools.team.isEmpty()) {
+            null
+        } else {
+            try {
+                sessions.relay(record.sessionId, relay.url, relay.clientToken)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                report("The team's MCP servers could not be prepared; the agent starts without them.")
+                null
+            }
+        }
+        // An unknown binary's path has no tools to mount (remoteAgentTools): nothing names it.
+        val binary = dependencies.executable.orEmpty()
+        return tools.mount(record.agent, binary, config.serverUrl, launch.agentToken, record.sessionId, settings)
     }
 
     /** The session's uploads; null turns message files off (TeamCode's `uploads`). */
@@ -295,33 +344,53 @@ private class RemoteExecution(
     }
 
     /**
-     * The relay of the agent's model calls and the variables that point Claude Code at it (as `ostrom run` does,
+     * The relay of the agent's model calls and of the organisation's MCP servers ([team], as TeamCode's host proxy
+     * carries them), and the variables that point Claude Code at it for its model calls (as `ostrom run` does,
      * `OSTROM_INFERENCE` deciding first, else whether the organisation serves a model); none for Codex, nor when the
-     * agent keeps its own provider configuration.
+     * agent keeps its own provider configuration. No relay when it carries nothing. A relay that cannot start for the
+     * MCP servers alone starts the agent without them; one the model calls need stops the start.
      */
-    private suspend fun inference(launch: RunnerLaunch.Opened): Pair<LocalRelay?, Map<String, String?>> {
+    private suspend fun inference(
+        launch: RunnerLaunch.Opened,
+        team: List<String>,
+    ): Pair<LocalRelay?, Map<String, String?>> {
         val relayed = record.agent == CLAUDE && when (dependencies.environment[INFERENCE_VARIABLE]) {
             in OFF -> false
             in ON -> true
             else -> access.server.get(Routes.INFERENCE_MODELS, launch.agentToken, INFERENCE_MILLIS)
                 .let { it is ServerAnswer.Ok && it.body.list("data").isNotEmpty() }
         }
-        if (!relayed) {
-            report("The agent runs with its own provider configuration.")
-            return null to emptyMap()
+        if (!relayed) report("The agent runs with its own provider configuration.")
+        val relay = if (relayed || team.isNotEmpty()) relay(launch, team, relayed) else null
+        val variables = if (relay != null && relayed) {
+            PROVIDER_OVERRIDES.associateWith { null } +
+                mapOf("ANTHROPIC_BASE_URL" to relay.url, "ANTHROPIC_AUTH_TOKEN" to relay.clientToken)
+        } else {
+            emptyMap()
         }
-        val relay = ports.relays(report).start(
+        return relay to variables
+    }
+
+    /** The relay; null when it cannot start for the MCP servers alone, said ([inference]'s fails the start). */
+    private fun relay(launch: RunnerLaunch.Opened, team: List<String>, inference: Boolean): LocalRelay? = try {
+        ports.relays(report).start(
             RelayConfig(
                 serverUrl = config.serverUrl,
                 agentToken = launch.agentToken,
                 userAgent = "ostrom/${BuildInfo.VERSION}",
                 launchId = launch.launchId,
-                mcpServers = emptySet(),
-                inference = true,
+                mcpServers = team.toSet(),
+                inference = inference,
             ),
         )
-        return relay to PROVIDER_OVERRIDES.associateWith { null } +
-            mapOf("ANTHROPIC_BASE_URL" to relay.url, "ANTHROPIC_AUTH_TOKEN" to relay.clientToken)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        if (inference) throw error
+        report(
+            "The team's MCP servers could not be relayed (${error::class.simpleName}); the agent starts without them.",
+        )
+        null
     }
 
     /** Revokes the launch's agent token at once (AUDIT-SECU-RUNNER-2 R2b); one not revoked expires on its own. */
@@ -442,6 +511,9 @@ private const val PAUSING_RETRIES = 45
 /** How long a write of the host or of `remote start` may take. */
 internal const val WRITE_MILLIS = 15_000L
 private const val INFERENCE_MILLIS = 3_000L
+
+/** How long the server has to say which of Ostrom's servers the agent gets (a cloud runner's 20 s). */
+private val TOOLS_LIMIT = 20.seconds
 private const val CLAUDE = "claude"
 private const val OSTROM_PREFIX = "OSTROM_"
 private const val INFERENCE_VARIABLE = "OSTROM_INFERENCE"

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
+import run.ostrom.cli.mcp.BridgeTarget
 import run.ostrom.cli.platform.FileStoreImpl
 import run.ostrom.cli.remote.RemoteSessionRecord
 import run.ostrom.cli.remote.RemoteSessions
@@ -122,6 +123,24 @@ class RemoteSessionTest {
         assertEquals(kept, sessions.load(kept.sessionId))
         sessions.prune(emptySet())
         assertEquals(kept, sessions.load(kept.sessionId))
+    }
+
+    @Test
+    fun theRelaysSettingsAreKeptPrivatelyForTheBridgesUntilTheHostEnds() {
+        val file = sessions.relay(id, "http://127.0.0.1:4000", "client-token")
+        assertEquals("$root/$id.relay", file)
+        assertEquals(root, restricted.last(), "In the records' private folder")
+        assertEquals(BridgeTarget(4000, "client-token", "sentry"), BridgeTarget.of(fileSystem.read(file.toPath()) {
+            readUtf8()
+        }, "sentry"))
+        assertFailsWith<IllegalArgumentException> { sessions.relay("../x", "http://127.0.0.1:4000", "t") }
+        sessions.forgetRelay(id)
+        assertFalse(fileSystem.exists(file.toPath()))
+        sessions.forgetRelay(id)
+        // One that cannot be removed stays for the prune, and the host still ends.
+        fileSystem.createDirectories("$file/held".toPath())
+        sessions.forgetRelay(id)
+        assertTrue(fileSystem.exists(file.toPath()))
     }
 
     private fun session(text: String) = Json.parseToJsonElement(text).jsonObject

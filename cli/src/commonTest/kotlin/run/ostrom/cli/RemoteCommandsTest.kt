@@ -43,6 +43,10 @@ import kotlin.uuid.Uuid
  * the host against a fake runner channel, a fake agent and a fake relay.
  */
 class RemoteCommandsTest : SetupKit() {
+    private companion object {
+        const val RUNNER = "/api/v1/cloud/runner/"
+    }
+
     private val id = "8f3c0a2e-1111-4222-8333-944455556666"
     private val records = "/home/maya/.config/ostrom/remote"
     private val session = "/api/v1/cloud/sessions/$id"
@@ -85,23 +89,52 @@ class RemoteCommandsTest : SetupKit() {
     private var agentView = 200 to """{"kind":"claude","conversation":"none"}"""
     private var instruction: () -> String = { "stop" }
 
+    /**
+     * What the server answers the launch's agent token about the agent's tools, by path (a cloud runner's questions,
+     * HttpCloudServers): nothing by default.
+     */
+    private val toolReads = mutableMapOf<String, Pair<Int, String>>()
+    private val asked = mutableListOf<String>()
+
     private fun http() = HttpClient(
         MockEngine { request ->
-            val route = request.url.encodedPath.removePrefix("/api/v1/cloud/runner/")
-            runnerCalls += route
-            if (route == "inputs") polls += (request.body as? TextContent)?.text.orEmpty()
-            val (status, body) = when (route) {
-                "launch" -> launch()
-                "agent" -> agentView
-                "heartbeat" -> instruction().let {
-                    if (it == "end") 409 to "{}" else 200 to """{"instruction":"$it","state":"running"}"""
-                }
-                "inputs" -> 200 to """{"inputs":[]}""".also { delay(5) }
-                else -> 200 to """{"acceptedThrough":0,"lastSeq":0}"""
-            }
-            respond(body, HttpStatusCode.fromValue(status), headersOf(HttpHeaders.ContentType, "application/json"))
+            val path = request.url.encodedPath
+            val text = (request.body as? TextContent)?.text.orEmpty()
+            val (status, body) = if (path.startsWith(RUNNER)) runner(path.removePrefix(RUNNER), text) else tool(path)
+            respond(body, HttpStatusCode.fromValue(status), json)
         },
     ) { expectSuccess = false }
+
+    /** What the server answers the agent token about the agent's tools. */
+    private fun tool(path: String): Pair<Int, String> {
+        asked += path
+        return toolReads[path] ?: (404 to "{}")
+    }
+
+    /** The runner channel. */
+    private suspend fun runner(route: String, text: String): Pair<Int, String> {
+        runnerCalls += route
+        if (route == "inputs") polls += text
+        return when (route) {
+            "launch" -> launch()
+            "agent" -> agentView
+            "heartbeat" -> instruction().let {
+                if (it == "end") 409 to "{}" else 200 to """{"instruction":"$it","state":"running"}"""
+            }
+            "inputs" -> 200 to (inputs.removeFirstOrNull() ?: """{"inputs":[]}""").also { delay(5) }
+            // Every event stored: an agent that started leaves nothing to resend.
+            "events" -> {
+                val last = Regex("\"sequence\":(\\d+)").findAll(text).maxOfOrNull { it.groupValues[1].toLong() } ?: 0
+                200 to """{"acceptedThrough":$last,"lastSeq":$last}"""
+            }
+            else -> 200 to """{"acceptedThrough":0,"lastSeq":0}"""
+        }
+    }
+
+    private val json = headersOf(HttpHeaders.ContentType, "application/json")
+
+    /** The input polls' answers, once each, before the empty ones. */
+    private val inputs = mutableListOf<String>()
 
     // The machine: the agent's processes, the relay, the background host, the signals.
     private val started = mutableListOf<Pair<List<String>, Map<String, String>>>()
@@ -497,6 +530,125 @@ class RemoteCommandsTest : SetupKit() {
         answers.remove(models)
         assertEquals(0, remote("host", id))
         assertEquals(1, relays.size)
+    }
+
+    private val mine = "GET /api/v1/mcp/servers?mine=true"
+    private val relaySettings get() = "$records/$id.relay"
+    private val withTeam = arrayOf("runners.cloud.v1", "runners.cloud.remote.v1", "mcp.v1")
+
+    /** A server that gives the agent every tool, and the team's `sentry`; the agent starts with a message. */
+    private fun everyTool() {
+        record()
+        hosting()
+        answer(mine, 200 to """{"items":[{"name":"sentry"},{"name":"stripe","enabled":false},{"name":"ostrom"},{}]}""")
+        val features = """"runners.cloud.agent.v1","todos.v1","workflows.deliver.v1","sessions.mcp.v1""""
+        toolReads["/api/v1/capabilities"] = 200 to """{"features":[$features]}"""
+        toolReads["/api/v1/memory/index"] = 200 to """{"items":[]}"""
+        toolReads["/api/v1/artifacts/policy"] = 200 to """{"canPublish":true}"""
+        toolReads["/api/v1/cloud/sessions"] = 200 to """{"items":[]}"""
+        inputs += """{"inputs":[{"id":"i1","kind":"message","text":"Hi"}]}"""
+        instruction = { if (started.size > 1) "stop" else "run" }
+    }
+
+    @Test
+    fun theAgentGetsOstromsToolsAndTheTeamsServersAsTeamCodesHostGivesThem() {
+        everyTool()
+        val off = withServer + ("OSTROM_INFERENCE" to "off")
+        assertEquals(0, remote("host", id, environment = off, features = withTeam), console.err.toString())
+        assertErr("The agent runs with its own provider configuration.")
+        // The relay carries the team's servers alone, under the launch's agent token.
+        val relay = relays.single()
+        assertEquals(setOf("sentry"), relay.mcpServers)
+        assertFalse(relay.inference)
+        assertEquals("agent-token", relay.agentToken)
+        assertEquals(1, relaysClosed)
+        assertFalse(fileSystem.exists(relaySettings.toPath()), "The relay's settings go with the host")
+        // Ostrom's own, asked as a cloud runner asks: the session tools after a read of the directory.
+        assertTrue("/api/v1/cloud/sessions" in asked, asked.toString())
+        val (arguments, environment) = started.last()
+        assertEquals("agent-token", environment["OSTROM_AGENT_TOKEN"])
+        assertEquals("https://ostrom.example", environment["OSTROM_URL"])
+        assertNull(environment["OSTROM_TOKEN"], "The member's own sign-in never reaches the agent")
+        val config = arguments.single { it.startsWith("--mcp-config=") }
+        listOf("ostrom", "ostrom-todo", "ostrom-memory", "ostrom-workflow", "ostrom-artifacts").forEach {
+            assertTrue(""""$it":{"type":"stdio"""" in config, "$it in $config")
+        }
+        assertTrue(""""--server","ostrom-sessions","--cloud-session","$id","--agent","claude"]""" in config, config)
+        assertTrue(""""ostrom-sentry":{"type":"stdio","command":"/opt/ostrom","args":["mcp","--session",""" in config)
+        assertTrue(""""$relaySettings","--server","sentry"]""" in config, config)
+        assertFalse("stripe" in config, "A disabled server is not connected")
+        val settings = arguments[arguments.indexOf("--settings") + 1]
+        assertTrue("cloud todo-stop" in settings && "cloud workflow-stop" in settings, settings)
+        assertTrue("--disallowedTools=Artifact,ArtifactComments,ArtifactData,ArtifactCheck" in arguments)
+    }
+
+    @Test
+    fun withoutTheirCapabilitiesTheAgentStartsWithoutTheTools() {
+        everyTool()
+        // No MCP relay announced: the team's servers are not even listed; no session tools without the directory.
+        toolReads.remove("/api/v1/cloud/sessions")
+        assertEquals(0, remote("host", id, environment = withServer + ("OSTROM_INFERENCE" to "off")))
+        assertTrue(sent().none { it == mine })
+        assertTrue(relays.isEmpty(), "Nothing to relay")
+        val config = started.last().first.single { it.startsWith("--mcp-config=") }
+        assertFalse("ostrom-sessions" in config, config)
+        assertFalse("ostrom-sentry" in config, config)
+        // This binary's path unknown: no tool, and said.
+        started.clear()
+        inputs += """{"inputs":[{"id":"i3","kind":"message","text":"Hi"}]}"""
+        val off = withServer + ("OSTROM_INFERENCE" to "off")
+        assertEquals(0, remote("host", id, environment = off, executable = null))
+        assertErr("Ostrom's tools could not be prepared (this binary's path is unknown); the agent starts without")
+        assertFalse(started.last().first.any { it.startsWith("--mcp-config=") }, started.last().first.toString())
+        // Nothing of Ostrom's own either: no agent token in the agent's environment.
+        toolReads.clear()
+        started.clear()
+        inputs += """{"inputs":[{"id":"i2","kind":"message","text":"Hi"}]}"""
+        assertEquals(0, remote("host", id, environment = withServer + ("OSTROM_INFERENCE" to "off")))
+        val (arguments, environment) = started.last()
+        assertFalse(arguments.any { it.startsWith("--mcp-config=") || it == "--settings" }, arguments.toString())
+        assertNull(environment["OSTROM_AGENT_TOKEN"])
+        assertNull(environment["OSTROM_URL"])
+    }
+
+    @Test
+    fun theTeamsServersThatCannotBeListedRelayedOrBridgedAreLeftOut() {
+        everyTool()
+        val off = withServer + ("OSTROM_INFERENCE" to "off")
+        answer(mine, 503 to """{"error":{"type":"unavailable","message":"down"}}""")
+        assertEquals(0, remote("host", id, environment = off, features = withTeam))
+        assertErr("The team's MCP servers could not be listed; the agent starts without them.")
+        assertTrue(relays.isEmpty())
+        // A relay that cannot start for them alone: the agent starts without them.
+        answer(mine, 200 to """{"items":[{"name":"sentry"}]}""")
+        relayFails = true
+        started.clear()
+        inputs += """{"inputs":[{"id":"i2","kind":"message","text":"Hi"}]}"""
+        assertEquals(0, remote("host", id, environment = off, features = withTeam))
+        assertErr("The team's MCP servers could not be relayed (IllegalStateException); the agent starts without them.")
+        assertFalse("ostrom-sentry" in started.last().first.single { it.startsWith("--mcp-config=") })
+        // Settings that cannot be written: the relay runs, the bridges do not.
+        relayFails = false
+        fileSystem.createDirectories("$relaySettings/held".toPath())
+        started.clear()
+        inputs += """{"inputs":[{"id":"i3","kind":"message","text":"Hi"}]}"""
+        assertEquals(0, remote("host", id, environment = off, features = withTeam))
+        assertErr("The team's MCP servers could not be prepared; the agent starts without them.")
+        assertEquals(setOf("sentry"), relays.single().mcpServers)
+        assertFalse("ostrom-sentry" in started.last().first.single { it.startsWith("--mcp-config=") })
+    }
+
+    @Test
+    fun theModelCallsAndTheTeamsServersShareOneRelay() {
+        everyTool()
+        val on = withServer + ("OSTROM_INFERENCE" to "on")
+        assertEquals(0, remote("host", id, environment = on, features = withTeam))
+        val relay = relays.single()
+        assertTrue(relay.inference)
+        assertEquals(setOf("sentry"), relay.mcpServers)
+        val environment = started.last().second
+        assertEquals("client-token", environment["ANTHROPIC_AUTH_TOKEN"])
+        assertEquals("agent-token", environment["OSTROM_AGENT_TOKEN"])
     }
 
     @Test

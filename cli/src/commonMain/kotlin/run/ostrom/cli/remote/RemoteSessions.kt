@@ -3,6 +3,8 @@ package run.ostrom.cli.remote
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -24,8 +26,9 @@ internal data class RemoteSessionRecord(val sessionId: String, val directory: St
 
 /**
  * `remote/<session>.json` in the CLI folder, written privately (the folder 0700, each file 0600) and under
- * `remote.lock`, with the agent's conversation id (`<session>.conversation.json`) and the background host's log
- * (`<session>.log`), as TeamCode's `RemoteSessions`.
+ * `remote.lock`, with the agent's conversation id (`<session>.conversation.json`), the background host's log
+ * (`<session>.log`), as TeamCode's `RemoteSessions`, and while a host runs the settings of its relay
+ * (`<session>.relay`).
  *
  * @param root The `remote` folder.
  * @param files Writes the records owner-only and holds the lock.
@@ -40,7 +43,7 @@ internal class RemoteSessions(
 ) {
     fun save(record: RemoteSessionRecord) {
         require(SESSION_ID.matches(record.sessionId)) { "Not a session id: ${record.sessionId}" }
-        val text = JSON.encodeToString(RemoteSessionRecord.serializer(), record)
+        val text = RECORDS_JSON.encodeToString(RemoteSessionRecord.serializer(), record)
         locked { files.write(file(record.sessionId, ".json"), text) }
     }
 
@@ -49,15 +52,35 @@ internal class RemoteSessions(
         return text?.let(::decode)?.takeIf { it.sessionId == sessionId }
     }
 
-    private fun decode(text: String): RemoteSessionRecord? = try {
-        JSON.decodeFromString(RemoteSessionRecord.serializer(), text)
-    } catch (_: IllegalArgumentException) {
-        // A damaged record is no record: the session is not this device's to host.
-        null
-    }
-
     /** Where the agent's conversation id is kept, in the records' private folder. */
     fun conversation(sessionId: String) = FileAgentStateStore(file(sessionId, ".conversation.json"), fileSystem)
+
+    /**
+     * Writes the settings that `ostrom mcp --session <file> --server <name>` reads to bridge a server to the host's
+     * relay (its address and the agent's capability, `OSTROM_RELAY_URL` and `OSTROM_RELAY_TOKEN`, as `ostrom run`'s
+     * `session-env.json`), privately in the records' folder, never in the session's directory.
+     *
+     * @return The file's path.
+     */
+    fun relay(sessionId: String, url: String, token: String): String {
+        require(SESSION_ID.matches(sessionId)) { "Not a session id: $sessionId" }
+        val settings = JsonObject(mapOf(RELAY_URL to JsonPrimitive(url), RELAY_TOKEN to JsonPrimitive(token)))
+        val file = file(sessionId, RELAY)
+        locked { files.write(file, settings.toString()) }
+        return file
+    }
+
+    /**
+     * Removes the relay's settings once the host's relay is closed. One that cannot be removed stays, harmless: the
+     * capability it holds opens no relay any more, and the session's end prunes it.
+     */
+    fun forgetRelay(sessionId: String) {
+        try {
+            files.delete(file(sessionId, RELAY))
+        } catch (_: IOException) {
+            // Left for the prune.
+        }
+    }
 
     /** The background host's log, created privately when missing and emptied once it passes [MAX_LOG_BYTES]. */
     fun log(sessionId: String): String {
@@ -105,14 +128,25 @@ internal class RemoteSessions(
 
     companion object {
         private val SESSION_ID = Regex("[a-zA-Z0-9-]{1,36}")
-        private val SUFFIXES = listOf(".json", ".conversation.json", ".log")
-        private val JSON = Json { ignoreUnknownKeys = true }
+        private const val RELAY = ".relay"
+        private const val RELAY_URL = "OSTROM_RELAY_URL"
+        private const val RELAY_TOKEN = "OSTROM_RELAY_TOKEN"
+        private val SUFFIXES = listOf(".json", ".conversation.json", ".log", RELAY)
         private const val MAX_SCANNED = 200
 
         /** A background host's log past this size starts again. */
         const val MAX_LOG_BYTES = 1_048_576L
     }
 }
+
+/** A record read back; a damaged one is no record: the session is not this device's to host. */
+private fun decode(text: String): RemoteSessionRecord? = try {
+    RECORDS_JSON.decodeFromString(RemoteSessionRecord.serializer(), text)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+private val RECORDS_JSON = Json { ignoreUnknownKeys = true }
 
 /**
  * The directory a remote session works in, [value] resolved against [cwd]: it must exist, and it may be neither the

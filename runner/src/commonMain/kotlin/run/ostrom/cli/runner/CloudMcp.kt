@@ -380,6 +380,9 @@ object CloudMcpSession {
      * @param servers The servers to connect, names of [SERVERS] (and [SESSIONS_STARTS]).
      * @param sessionId The cloud session, which `ostrom-sessions` is told (`--cloud-session`): without it, that server
      *   is not connected.
+     * @param bridged Other servers [binary] serves on stdio, after Ostrom's own and with no instruction: each one's
+     *   name in the agent (never one of [SERVERS]) to its arguments (a remote host's bridges to its relay, `ostrom mcp
+     *   --session <file> --server <name>`).
      *
      * @return The variable. No argument holds a line break, as the script reads one per line: the paths go through
      *   JSON, which escapes it, and the instructions are single lines.
@@ -389,18 +392,21 @@ object CloudMcpSession {
         binary: String,
         servers: Set<String>,
         sessionId: String? = null,
+        bridged: Map<String, List<String>> = emptyMap(),
     ): Map<String, String> {
         val connected = SERVERS.filterKeys { it in servers && (it != SESSIONS || sessionId != null) }
         val own = Own(agentCommand, sessionId.orEmpty(), SESSIONS_STARTS in servers)
-        if (connected.isEmpty() || !connects(agentCommand)) return NONE
+        if (connected.isEmpty() && bridged.isEmpty() || !connects(agentCommand)) return NONE
         val instructions = connected.values.filterNotNull().joinToString(" ")
+        val commands = connected.keys.associateWith { args(it, own) } +
+            bridged.mapValues { (_, args) -> JsonArray(args.map(::JsonPrimitive)) }
         val arguments = if (agentCommand == CLAUDE) {
-            val entries = connected.keys.associateWith { name ->
+            val entries = commands.mapValues { (_, args) ->
                 JsonObject(
                     mapOf(
                         "type" to JsonPrimitive("stdio"),
                         "command" to JsonPrimitive(binary),
-                        "args" to args(name, own),
+                        "args" to args,
                     ),
                 )
             }
@@ -416,9 +422,9 @@ object CloudMcpSession {
                 listOf(McpForwarder.URL_VARIABLE, McpForwarder.TOKEN_VARIABLE).map(::JsonPrimitive),
             )
             val developer = listOf("-c", "developer_instructions=${JsonPrimitive(instructions)}")
-            connected.keys.flatMap { name ->
+            commands.flatMap { (name, args) ->
                 val command = JsonPrimitive(binary)
-                listOf("-c", "mcp_servers.$name={command=$command,args=${args(name, own)},env_vars=$names}")
+                listOf("-c", "mcp_servers.$name={command=$command,args=$args,env_vars=$names}")
             } + developer.takeIf { instructions.isNotEmpty() }.orEmpty()
         }
         return mapOf(ARGUMENTS_VARIABLE to arguments.joinToString("\n"))
