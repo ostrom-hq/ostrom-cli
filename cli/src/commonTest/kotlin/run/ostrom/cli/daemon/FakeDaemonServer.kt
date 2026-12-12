@@ -68,6 +68,9 @@ internal class FakeDaemonServer(private val daemonCapability: Boolean = true) : 
     /** Whether the device list marks this device `current` (false: it names none, as for another device's token). */
     var currentDevice = true
 
+    /** The server keeps cloud session labels (`runners.cloud.labels.v1`). */
+    var labelsCapability = false
+
     /** Members waiting for a folder's conversations, handed to the next poll; [answers] holds the daemon's answers. */
     val listings = mutableListOf<DaemonListing>()
     val answers = linkedMapOf<String, DaemonListingAnswer>()
