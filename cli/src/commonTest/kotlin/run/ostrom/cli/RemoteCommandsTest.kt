@@ -99,32 +99,37 @@ class RemoteCommandsTest : SetupKit() {
     private fun http() = HttpClient(
         MockEngine { request ->
             val path = request.url.encodedPath
-            if (!path.startsWith(RUNNER)) {
-                asked += path
-                val (status, body) = toolReads[path] ?: (404 to "{}")
-                return@MockEngine respond(body, HttpStatusCode.fromValue(status), json)
-            }
-            val route = path.removePrefix(RUNNER)
-            runnerCalls += route
-            if (route == "inputs") polls += (request.body as? TextContent)?.text.orEmpty()
-            val (status, body) = when (route) {
-                "launch" -> launch()
-                "agent" -> agentView
-                "heartbeat" -> instruction().let {
-                    if (it == "end") 409 to "{}" else 200 to """{"instruction":"$it","state":"running"}"""
-                }
-                "inputs" -> 200 to (inputs.removeFirstOrNull() ?: """{"inputs":[]}""").also { delay(5) }
-                // Every event stored: an agent that started leaves nothing to resend.
-                "events" -> {
-                    val text = (request.body as? TextContent)?.text.orEmpty()
-                    val last = Regex("\"sequence\":(\\d+)").findAll(text).maxOfOrNull { it.groupValues[1].toLong() }
-                    200 to """{"acceptedThrough":${last ?: 0},"lastSeq":${last ?: 0}}"""
-                }
-                else -> 200 to """{"acceptedThrough":0,"lastSeq":0}"""
-            }
+            val text = (request.body as? TextContent)?.text.orEmpty()
+            val (status, body) = if (path.startsWith(RUNNER)) runner(path.removePrefix(RUNNER), text) else tool(path)
             respond(body, HttpStatusCode.fromValue(status), json)
         },
     ) { expectSuccess = false }
+
+    /** What the server answers the agent token about the agent's tools. */
+    private fun tool(path: String): Pair<Int, String> {
+        asked += path
+        return toolReads[path] ?: (404 to "{}")
+    }
+
+    /** The runner channel. */
+    private suspend fun runner(route: String, text: String): Pair<Int, String> {
+        runnerCalls += route
+        if (route == "inputs") polls += text
+        return when (route) {
+            "launch" -> launch()
+            "agent" -> agentView
+            "heartbeat" -> instruction().let {
+                if (it == "end") 409 to "{}" else 200 to """{"instruction":"$it","state":"running"}"""
+            }
+            "inputs" -> 200 to (inputs.removeFirstOrNull() ?: """{"inputs":[]}""").also { delay(5) }
+            // Every event stored: an agent that started leaves nothing to resend.
+            "events" -> {
+                val last = Regex("\"sequence\":(\\d+)").findAll(text).maxOfOrNull { it.groupValues[1].toLong() } ?: 0
+                200 to """{"acceptedThrough":$last,"lastSeq":$last}"""
+            }
+            else -> 200 to """{"acceptedThrough":0,"lastSeq":0}"""
+        }
+    }
 
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
 
