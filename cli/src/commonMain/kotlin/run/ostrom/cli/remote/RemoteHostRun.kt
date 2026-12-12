@@ -124,6 +124,7 @@ internal class HostedSession(val epoch: Long, val name: String, val permissionMo
  * organisation's through the same relay ([RemoteAgentTools], TeamCode's `HostAgentTools`). SIGINT or SIGTERM asks the
  * server for a pause: the agent finishes its turn, the host checkpoints and exits.
  *
+ * @param features What the server serves, as the command's feature check read it.
  * @return The exit code.
  */
 @Suppress("LongParameterList") // the command's context, the session and the machine
@@ -134,6 +135,7 @@ internal suspend fun hostRemoteSession(
     sessions: RemoteSessions,
     ports: RemoteHostPorts,
     report: (String) -> Unit,
+    features: List<String>,
     acceptedEpoch: Long? = null,
 ): Int {
     val processes = ports.processes
@@ -163,7 +165,7 @@ internal suspend fun hostRemoteSession(
             workspace = record.directory,
             mode = RunnerConfig.CONVERSATION_MODE,
         )
-        RemoteExecution(dependencies, access, record, sessions, ports, report, client, config, processes)
+        RemoteExecution(dependencies, access, record, sessions, ports, report, client, config, processes, features)
             .run(hosted.permissionMode)
     } finally {
         withContext(NonCancellable) { client.close() }
@@ -182,6 +184,7 @@ private class RemoteExecution(
     private val client: HttpClient,
     private val config: RunnerConfig,
     private val starter: ProcessStarter,
+    private val features: List<String>,
 ) {
     suspend fun run(permissionMode: String?): Int = coroutineScope {
         val server = HttpServerApi(client, config, this)
@@ -266,7 +269,7 @@ private class RemoteExecution(
             record.agent,
             dependencies.executable,
             { own.available(launch.agentToken) },
-            { teamMcpServers(access, dependencies.capabilities, report) },
+            { teamMcpServers(access, features, report) },
             report,
         )
     }

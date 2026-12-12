@@ -120,7 +120,7 @@ internal class RemoteContext(val dependencies: CliDependencies, ports: () -> Rem
         } else {
             report("Follow it from Ostrom's console or app. Ctrl-C pauses it; ostrom remote resume " +
                 "${record.sessionId} resumes it.")
-            hostRemoteSession(dependencies, access, record, sessions, ports, ::report)
+            hostRemoteSession(dependencies, access, record, sessions, ports, ::report, features(access))
         }
     }
 
@@ -363,7 +363,9 @@ private class RemoteHost(private val context: RemoteContext) : CliktCommand(name
         val code = runBlocking {
             val sessions = context.sessions()
             val report = context::report
-            hostRemoteSession(context.dependencies, access, record, sessions, context.ports, report, acceptedEpoch)
+            val features = context.features(access)
+            val ports = context.ports
+            hostRemoteSession(context.dependencies, access, record, sessions, ports, report, features, acceptedEpoch)
         }
         exit(code)
     }

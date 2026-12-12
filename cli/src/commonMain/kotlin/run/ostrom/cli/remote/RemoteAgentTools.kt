@@ -9,8 +9,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonObject
-import run.ostrom.cli.capabilities.CapabilitiesRead
-import run.ostrom.cli.capabilities.ServerCapabilities
 import run.ostrom.cli.commands.OrgAccess
 import run.ostrom.cli.launcher.Routes
 import run.ostrom.cli.launcher.ServerAnswer
@@ -143,16 +141,11 @@ internal suspend fun remoteAgentTools(
  * agent starts without them.
  *
  * @param access The member's sign-in.
- * @param capabilities The server's capabilities, as the member's sign-in reads them.
+ * @param features What the server serves, as the member's sign-in read it.
  * @param report Says the failure.
  */
-internal suspend fun teamMcpServers(
-    access: OrgAccess,
-    capabilities: ServerCapabilities,
-    report: (String) -> Unit,
-): List<String> {
-    val read = capabilities.read(access.signed.serverUrl, access.signed.token)
-    if (read !is CapabilitiesRead.Read || ServerFeatures.MCP !in read.capabilities.features) return emptyList()
+internal suspend fun teamMcpServers(access: OrgAccess, features: List<String>, report: (String) -> Unit): List<String> {
+    if (ServerFeatures.MCP !in features) return emptyList()
     return when (val answer = access.server.get(Routes.MCP_MINE, access.signed.token, MCP_MILLIS)) {
         is ServerAnswer.Ok -> answer.body.list("items").filterIsInstance<JsonObject>()
             .filter { it.flag("enabled") != false }
