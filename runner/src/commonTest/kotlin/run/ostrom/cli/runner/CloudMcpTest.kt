@@ -483,6 +483,31 @@ class CloudMcpTest {
     }
 
     @Test
+    fun bridgedServersFollowOstromsOwnWithNoInstruction() {
+        val bridged = mapOf("ostrom-sentry" to listOf("mcp", "--session", "/r/s.relay", "--server", "sentry"))
+        val claude = CloudMcpSession.variables("claude", "/o", setOf(CloudMcpSession.TODO), bridged = bridged)
+            .getValue(CloudMcpSession.ARGUMENTS_VARIABLE).lines()
+        assertEquals(
+            "--mcp-config=" + """{"mcpServers":{"ostrom-todo":{"type":"stdio","command":"/o","args":["cloud","mcp",""" +
+                """"--server","ostrom-todo"]},"ostrom-sentry":{"type":"stdio","command":"/o","args":["mcp",""" +
+                """"--session","/r/s.relay","--server","sentry"]}}}""",
+            claude.single(),
+        )
+        // Bridged servers alone are connected too; Codex gets them as any other stdio server.
+        val codex = CloudMcpSession.variables("codex", "/o", emptySet(), bridged = bridged)
+            .getValue(CloudMcpSession.ARGUMENTS_VARIABLE).lines()
+        assertEquals(
+            listOf(
+                "-c",
+                """mcp_servers.ostrom-sentry={command="/o",args=["mcp","--session","/r/s.relay","--server",""" +
+                    """"sentry"],env_vars=["OSTROM_URL","OSTROM_AGENT_TOKEN"]}""",
+            ),
+            codex,
+        )
+        assertEquals(CloudMcpSession.NONE, CloudMcpSession.variables("gemini", "/o", emptySet(), bridged = bridged))
+    }
+
+    @Test
     fun theServersCommandIsNoRunnerProcess() {
         assertNull(CloudProcess.of(listOf("cloud", CloudProcess.MCP, "--server", "ostrom-memory")))
     }
