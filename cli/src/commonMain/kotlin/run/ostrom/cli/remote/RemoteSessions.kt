@@ -43,20 +43,13 @@ internal class RemoteSessions(
 ) {
     fun save(record: RemoteSessionRecord) {
         require(SESSION_ID.matches(record.sessionId)) { "Not a session id: ${record.sessionId}" }
-        val text = JSON.encodeToString(RemoteSessionRecord.serializer(), record)
+        val text = RECORDS_JSON.encodeToString(RemoteSessionRecord.serializer(), record)
         locked { files.write(file(record.sessionId, ".json"), text) }
     }
 
     fun load(sessionId: String): RemoteSessionRecord? {
         val text = if (SESSION_ID.matches(sessionId)) files.read(file(sessionId, ".json")) else null
         return text?.let(::decode)?.takeIf { it.sessionId == sessionId }
-    }
-
-    private fun decode(text: String): RemoteSessionRecord? = try {
-        JSON.decodeFromString(RemoteSessionRecord.serializer(), text)
-    } catch (_: IllegalArgumentException) {
-        // A damaged record is no record: the session is not this device's to host.
-        null
     }
 
     /** Where the agent's conversation id is kept, in the records' private folder. */
@@ -139,13 +132,21 @@ internal class RemoteSessions(
         private const val RELAY_URL = "OSTROM_RELAY_URL"
         private const val RELAY_TOKEN = "OSTROM_RELAY_TOKEN"
         private val SUFFIXES = listOf(".json", ".conversation.json", ".log", RELAY)
-        private val JSON = Json { ignoreUnknownKeys = true }
         private const val MAX_SCANNED = 200
 
         /** A background host's log past this size starts again. */
         const val MAX_LOG_BYTES = 1_048_576L
     }
 }
+
+/** A record read back; a damaged one is no record: the session is not this device's to host. */
+private fun decode(text: String): RemoteSessionRecord? = try {
+    RECORDS_JSON.decodeFromString(RemoteSessionRecord.serializer(), text)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+private val RECORDS_JSON = Json { ignoreUnknownKeys = true }
 
 /**
  * The directory a remote session works in, [value] resolved against [cwd]: it must exist, and it may be neither the

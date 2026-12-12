@@ -110,11 +110,11 @@ internal suspend fun remoteAgentTools(
     team: suspend () -> List<String>,
     report: (String) -> Unit,
 ): RemoteAgentTools {
-    if (!CloudMcpSession.connects(agent)) return RemoteAgentTools.NONE
-    if (binary == null) {
+    val connects = CloudMcpSession.connects(agent)
+    if (connects && binary == null) {
         report("Ostrom's tools could not be prepared (this binary's path is unknown); the agent starts without them.")
-        return RemoteAgentTools.NONE
     }
+    if (!connects || binary == null) return RemoteAgentTools.NONE
     return coroutineScope {
         val servers = async { own() }
         val listed = async { team() }

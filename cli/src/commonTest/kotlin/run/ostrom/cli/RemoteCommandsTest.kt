@@ -114,6 +114,12 @@ class RemoteCommandsTest : SetupKit() {
                     if (it == "end") 409 to "{}" else 200 to """{"instruction":"$it","state":"running"}"""
                 }
                 "inputs" -> 200 to (inputs.removeFirstOrNull() ?: """{"inputs":[]}""").also { delay(5) }
+                // Every event stored: an agent that started leaves nothing to resend.
+                "events" -> {
+                    val text = (request.body as? TextContent)?.text.orEmpty()
+                    val last = Regex("\"sequence\":(\\d+)").findAll(text).maxOfOrNull { it.groupValues[1].toLong() }
+                    200 to """{"acceptedThrough":${last ?: 0},"lastSeq":${last ?: 0}}"""
+                }
                 else -> 200 to """{"acceptedThrough":0,"lastSeq":0}"""
             }
             respond(body, HttpStatusCode.fromValue(status), json)
