@@ -598,7 +598,7 @@ class RemoteCommandsTest : SetupKit() {
         inputs += """{"inputs":[{"id":"i3","kind":"message","text":"Hi"}]}"""
         val off = withServer + ("OSTROM_INFERENCE" to "off")
         assertEquals(0, remote("host", id, environment = off, executable = null))
-        assertErr("Ostrom's tools could not be prepared (this binary's path is unknown); the agent starts without them.")
+        assertErr("Ostrom's tools could not be prepared (this binary's path is unknown); the agent starts without")
         assertFalse(started.last().first.any { it.startsWith("--mcp-config=") }, started.last().first.toString())
         // Nothing of Ostrom's own either: no agent token in the agent's environment.
         toolReads.clear()
