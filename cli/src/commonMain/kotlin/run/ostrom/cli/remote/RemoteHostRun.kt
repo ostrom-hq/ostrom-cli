@@ -384,7 +384,9 @@ private class RemoteExecution(
         throw error
     } catch (error: Exception) {
         if (inference) throw error
-        report("The team's MCP servers could not be relayed; the agent starts without them.")
+        report(
+            "The team's MCP servers could not be relayed (${error::class.simpleName}); the agent starts without them.",
+        )
         null
     }
 

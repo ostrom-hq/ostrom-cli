@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+// A failure to list the team's servers starts the agent without them; cancellation is rethrown first
+// (scripts/check-conventions.py).
+@file:Suppress("TooGenericExceptionCaught")
+
 package run.ostrom.cli.remote
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonObject
@@ -117,7 +122,17 @@ internal suspend fun remoteAgentTools(
     if (!connects || binary == null) return RemoteAgentTools.NONE
     return coroutineScope {
         val servers = async { own() }
-        val listed = async { team() }
+        val listed = async {
+            try {
+                team()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                report("The team's MCP servers could not be listed (${error::class.simpleName}); the agent starts " +
+                    "without them.")
+                emptyList()
+            }
+        }
         RemoteAgentTools(servers.await(), usable(listed.await()))
     }
 }

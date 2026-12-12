@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.cli
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import run.ostrom.cli.remote.RemoteAgentTools
 import run.ostrom.cli.remote.remoteAgentTools
@@ -8,6 +9,7 @@ import run.ostrom.cli.runner.CloudMcpSession
 import run.ostrom.cli.runner.conversation.AgentCommand
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -46,6 +48,22 @@ class RemoteAgentToolsTest {
         assertEquals(own, codex.servers)
         assertEquals(listOf("sentry"), codex.team)
         assertEquals(setOf("own", "team"), asked.toSet())
+    }
+
+    @Test
+    fun aListThatFailsLeavesTheTeamsServersOutAndKeepsOstromsOwn() = runTest {
+        val tools = remoteAgentTools("claude", "/opt/ostrom", { own }, { error("no answer") }, said::add)
+        assertEquals(own, tools.servers)
+        assertTrue(tools.team.isEmpty())
+        assertEquals(
+            listOf(
+                "The team's MCP servers could not be listed (IllegalStateException); the agent starts without them.",
+            ),
+            said,
+        )
+        assertFailsWith<CancellationException> {
+            remoteAgentTools("claude", "/opt/ostrom", { own }, { throw CancellationException("stopped") }, said::add)
+        }
     }
 
     @Test

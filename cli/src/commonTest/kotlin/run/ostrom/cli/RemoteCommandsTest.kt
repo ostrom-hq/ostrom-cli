@@ -618,7 +618,7 @@ class RemoteCommandsTest : SetupKit() {
         started.clear()
         inputs += """{"inputs":[{"id":"i2","kind":"message","text":"Hi"}]}"""
         assertEquals(0, remote("host", id, environment = off, features = withTeam))
-        assertErr("The team's MCP servers could not be relayed; the agent starts without them.")
+        assertErr("The team's MCP servers could not be relayed (IllegalStateException); the agent starts without them.")
         assertFalse("ostrom-sentry" in started.last().first.single { it.startsWith("--mcp-config=") })
         // Settings that cannot be written: the relay runs, the bridges do not.
         relayFails = false
