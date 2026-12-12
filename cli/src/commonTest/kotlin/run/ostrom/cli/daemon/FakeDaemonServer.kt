@@ -151,7 +151,8 @@ internal class FakeDaemonServer(private val daemonCapability: Boolean = true) : 
 
     private fun capabilities(): JsonObject {
         val served = listOf("runners.cloud.remote.v1", "runners.cloud.remote.resume.v1") +
-            if (daemonCapability) listOf(DAEMON_CAPABILITY) else emptyList()
+            (if (daemonCapability) listOf(DAEMON_CAPABILITY) else emptyList()) +
+            if (labelsCapability) listOf("runners.cloud.labels.v1") else emptyList()
         return OstromJson.encodeToJsonElement(Capabilities.serializer(), Capabilities(1, "1.4.0", served)).jsonObject
     }
 

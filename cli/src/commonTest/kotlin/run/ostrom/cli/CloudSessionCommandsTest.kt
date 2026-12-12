@@ -206,4 +206,40 @@ class CloudSessionCommandsTest : SetupKit() {
         assertEquals(77, run(ownerServed + ("$list?owner=ada" to (403 to refused)), "cloud", "list", "--member", "ada"))
         assertErr("Only you can list your sessions.")
     }
+
+    private val labelsServed = mapOf(capabilities("runners.cloud.v1", "runners.cloud.labels.v1"))
+
+    @Test
+    fun labelFiltersTheListOnAServerThatKeepsLabels() {
+        val labelled = "GET /api/v1/cloud/sessions?label=task%3D1234&label=ostrom.parent%3Dcs0"
+        val options = arrayOf("--label", "task=1234", "--label", "ostrom.parent=cs0")
+        val items = """{"items":[$session]}"""
+        assertEquals(0, run(labelsServed + (labelled to (200 to items)), "cloud", "list", *options))
+        assertEquals("cs1  claude  running  acme/api  5m\n", console.out.toString())
+        assertEquals(listOf(labelled), calls())
+        assertEquals(0, run(labelsServed + (labelled to (200 to """{"items":[]}""")), "cloud", "list", *options))
+        assertErr("None match.\n")
+    }
+
+    @Test
+    fun aLabelFilterIsRefusedBeforeAnyRequestWhenMalformedOrIgnored() {
+        assertEquals(64, run(labelsServed, "cloud", "list", "--label", "task"))
+        assertErr("--label: a label is key=value: \"task\"")
+        assertEquals(64, run(labelsServed, "cloud", "list", "--label", "task-=1"))
+        assertErr("--label: label key \"task-\"")
+        assertEquals(69, run(routes(), "cloud", "list", "--label", "task=1"))
+        assertErr("This Ostrom server keeps no cloud session labels")
+        assertTrue(calls().isEmpty(), calls().toString())
+    }
+
+    @Test
+    fun aSessionShowsItsLabelsSortedByKey() {
+        val show = "GET /api/v1/cloud/sessions/cs1"
+        val labelled = cloudJson("cs1", "labels" to """{"task":"1234","ostrom.parent":"cs0"}""")
+        assertEquals(0, run(routes(show to (200 to labelled)), "cloud", "show", "cs1"))
+        assertTrue(
+            console.out.endsWith("Label        ostrom.parent=cs0\nLabel        task=1234\n"),
+            console.out.toString(),
+        )
+    }
 }

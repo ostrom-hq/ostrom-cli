@@ -22,7 +22,10 @@ import run.ostrom.cli.ExitCode
 import run.ostrom.cli.commands.CLOUD_SESSIONS
 import run.ostrom.cli.commands.GroupCommand
 import run.ostrom.cli.commands.OrgAccess
+import run.ostrom.cli.commands.NO_CLOUD_LABELS
 import run.ostrom.cli.commands.cloudAccess
+import run.ostrom.cli.commands.cloudLabelOption
+import run.ostrom.cli.commands.cloudLabels
 import run.ostrom.cli.commands.cloudSessionPath
 import run.ostrom.cli.commands.refusal
 import run.ostrom.cli.commands.directory
@@ -193,6 +196,7 @@ private class RemoteStart(private val context: RemoteContext) : CliktCommand(nam
     private val model by option("--model", help = "The model the agent starts with")
     private val effort by option("--effort", help = "The agent's effort (reasoning level)")
     private val message by option("--message", help = "First message for the agent")
+    private val labels by cloudLabelOption()
     private val bypass by option(
         "--bypass-permissions",
         help = "Let the agent act on your files without asking: Claude Code skips its permission checks and Codex " +
@@ -212,6 +216,7 @@ private class RemoteStart(private val context: RemoteContext) : CliktCommand(nam
 
     override fun run() {
         resume?.let(::checkResume)
+        val parsed = cloudLabels(labels)
         val dependencies = context.dependencies
         val environment = dependencies.environment
         val windows = environment.operatingSystem == OperatingSystem.WINDOWS
@@ -232,8 +237,13 @@ private class RemoteStart(private val context: RemoteContext) : CliktCommand(nam
             "kind" to CloudSessionKinds.REMOTE,
             "directoryName" to path.name,
             "permissionMode" to if (bypass) RemotePermissionModes.BYPASS else RemotePermissionModes.ASK,
+            "labels" to parsed.takeIf { it.isNotEmpty() },
         )
         val features = context.features(access)
+        // An older server ignores unknown fields: never let it drop the labels silently (TeamCode's `--label`).
+        if (parsed.isNotEmpty() && ServerFeatures.RUNNERS_CLOUD_LABELS !in features) {
+            throw stopWith(ExitCode.UNREACHABLE, "ostrom: $NO_CLOUD_LABELS")
+        }
         // Continuing a conversation goes through the daemon only: no host of this command forks it.
         val device = if (resume != null) {
             context.daemonCall(access) { resumeDevice(it, features) }

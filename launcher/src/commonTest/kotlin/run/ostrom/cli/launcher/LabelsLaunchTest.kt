@@ -41,7 +41,15 @@ class LabelsLaunchTest : AgentLaunchKit() {
         assertTrue(Labels.parse("a").isFailure)
         assertTrue(Labels.parseAll(listOf("ok=1", "bad")).isFailure)
         assertTrue(Labels.parse("-a=1").isFailure)
+        // TeamCode's key: it ends with a letter or a digit.
+        assertTrue(Labels.parse("a-=1").isFailure)
+        assertTrue(Labels.parse("a.=1").isFailure)
+        assertTrue(Labels.parse("ostrom.parent=1").isSuccess)
+        assertTrue(Labels.parse("a/b-c_d=1").isSuccess)
+        assertTrue(Labels.parse("x".repeat(63) + "=1").isSuccess)
+        assertTrue(Labels.parse("x".repeat(64) + "=1").isFailure)
         assertTrue(Labels.parse("a=" + "x".repeat(257)).isFailure)
+        assertTrue(Labels.parse("a=line\nbreak").isFailure)
         assertTrue(Labels.parseAll((1..17).map { "k$it=v" }).isFailure)
         assertTrue(Labels.parseAll((1..16).map { "k$it=v" }).isSuccess)
     }

@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.choice
 import run.ostrom.cli.CliDependencies
 import run.ostrom.cli.ExitCode
+import run.ostrom.cli.launcher.Labels
 import run.ostrom.cli.launcher.ServerAnswer
 import run.ostrom.cli.launcher.objectOf
 import run.ostrom.core.api.models.ServerFeatures
@@ -28,6 +29,21 @@ internal const val NO_RECIPE =
 internal const val NO_PROFILES =
     "This Ostrom server does not start sessions from a cloud profile: create the session without --profile or --image."
 
+/** What `--label` says to a server that would drop a cloud session's labels. */
+internal const val NO_CLOUD_LABELS =
+    "This Ostrom server keeps no cloud session labels: update it, or run the command without --label."
+
+/**
+ * `--label key=value` of a cloud session, repeatable (TeamCode's `parseLabels`), checked by the server's rules first
+ * ([Labels]): a mistake is a usage error.
+ */
+internal fun CliktCommand.cloudLabelOption() =
+    option("--label", help = "key=value; repeatable (at most ${Labels.MAX})").multiple()
+
+/** The labels of `--label`, or a usage error. */
+internal fun cloudLabels(texts: List<String>): Map<String, String> =
+    Labels.parseAll(texts).getOrElse { throw UsageError("--label: ${it.message}") }
+
 /** `ServerFeatures.RUNNERS_CLOUD_PROFILES` of ostrom-core#231, newer than the core this CLI pins. */
 internal const val RUNNERS_CLOUD_PROFILES = "runners.cloud.profiles.v1"
 
@@ -42,8 +58,9 @@ private val CLOUD_AGENT_KINDS = listOf("claude", "codex", "opencode", "gemini", 
 
 /**
  * `ostrom cloud create --agent A [--profile ID|NAME] [--image REF] [--name N] [--model M] [--message TEXT|-]
- * [--repo [PATH=]URL[#REF]]… [--branch B] [--workdir DIR] [--idempotency-key K] [--member M] [--json]`, as TeamCode's
- * `teamcode cloud create`: creates a cloud session without attaching to it (`ostrom attach ID` does), and prints it.
+ * [--repo [PATH=]URL[#REF]]… [--branch B] [--workdir DIR] [--label K=V]… [--idempotency-key K] [--member M]
+ * [--json]`, as TeamCode's `teamcode cloud create`: creates a cloud session without attaching to it (`ostrom attach ID`
+ * does), and prints it.
  * `--profile` and `--image` are sent only to a server that announces `runners.cloud.profiles.v1`; without
  * `--profile`, the server takes the one profile the caller may use (TeamCode requires it). `--repo`, `--branch` and
  * `--workdir` are the session's preparation recipe (the contract's `CloudEnvironment`), sent only to a server that
@@ -51,6 +68,7 @@ private val CLOUD_AGENT_KINDS = listOf("claude", "codex", "opencode", "gemini", 
  * `Idempotency-Key` goes with every create, `--idempotency-key` when given, so a retry with the same key never
  * creates a second session (`runners.cloud.idempotency.v1`). `--member` creates it for that member, its owner
  * (`Ostrom-On-Behalf-Of`, `runners.cloud.onbehalf.v1`, an owner's or an admin's): it starts without GitHub access.
+ * `--label` gives the session labels, sent only to a server that announces `runners.cloud.labels.v1`.
  */
 internal class CloudCreateCommand(private val dependencies: CliDependencies) : CliktCommand(name = "create") {
     override fun help(context: Context) = "Create a cloud session without attaching to it (ostrom attach does)"
@@ -74,6 +92,7 @@ internal class CloudCreateCommand(private val dependencies: CliDependencies) : C
         help = "Create this local branch in every --repo after checking out its ref",
     )
     private val workdir by option("--workdir", help = "Working directory relative to /workspace")
+    private val labels by cloudLabelOption()
     private val idempotencyKey by option(
         "--idempotency-key",
         help = "Defaults to a random key; reuse one to retry without creating a second session",
@@ -108,6 +127,7 @@ internal class CloudCreateCommand(private val dependencies: CliDependencies) : C
         if (branch != null && repositories.isEmpty()) throw UsageError("Use --branch with --repo.")
         if (profile?.isBlank() == true) throw UsageError("Name the profile: --profile ID|NAME.")
         checkMember(member)
+        val parsed = cloudLabels(labels)
         val key = key()
         val environment = recipe()
         val access = dependencies.orgAccess(server, org)
@@ -123,6 +143,15 @@ internal class CloudCreateCommand(private val dependencies: CliDependencies) : C
                 NO_RECIPE,
             )
         }
+        // An older server ignores unknown fields: never let it drop the labels silently.
+        if (parsed.isNotEmpty()) {
+            dependencies.requireFeature(
+                signed.serverUrl,
+                signed.token,
+                ServerFeatures.RUNNERS_CLOUD_LABELS,
+                NO_CLOUD_LABELS,
+            )
+        }
         // An older server ignores unknown fields: never let it run the session on another image silently.
         if (profile != null || image != null) {
             dependencies.requireFeature(signed.serverUrl, signed.token, RUNNERS_CLOUD_PROFILES, NO_PROFILES)
@@ -135,6 +164,7 @@ internal class CloudCreateCommand(private val dependencies: CliDependencies) : C
             "model" to model,
             "prompt" to initial,
             "environment" to environment,
+            "labels" to parsed.takeIf { it.isNotEmpty() },
         )
         // A server older than runners.cloud.idempotency.v1 ignores the key: the create is as before.
         val notFound = "No cloud sessions on ${signed.serverUrl}."

@@ -206,4 +206,17 @@ class CloudCreateCommandTest : SetupKit() {
         assertEquals(0, run(routes(unread), *options))
         assertTrue(sent().drop(third).none { it == memberList }, sent().toString())
     }
+
+    @Test
+    fun labelsAreSentOnlyToAServerThatKeepsThem() {
+        val labels = routes(mapOf(capabilities("runners.cloud.v1", "runners.cloud.labels.v1")))
+        val options = arrayOf("--agent", "claude", "--label", "task=1234", "--label", "team=a=b")
+        assertEquals(0, run(labels, "cloud", "create", *options))
+        assertEquals("""{"agent":"claude","labels":{"task":"1234","team":"a=b"}}""", bodyOf(create))
+        assertEquals(69, run(routes(), "cloud", "create", *options))
+        assertErr("This Ostrom server keeps no cloud session labels: update it, or run the command without --label.")
+        assertEquals(64, run(labels, "cloud", "create", "--agent", "claude", "--label", "=1"))
+        assertErr("--label: label key \"\"")
+        assertEquals(1, sent().count { it == create }, "nothing created without the labels")
+    }
 }

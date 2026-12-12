@@ -305,6 +305,21 @@ class DaemonCommandsTest : SetupKit() {
     }
 
     @Test
+    fun startGivesTheSessionItsLabelsOnlyOnAServerThatKeepsThem() {
+        daemonOnline()
+        assertEquals(69, ostrom("remote", "start", "project", "--label", "task=1"))
+        assertErr("ostrom: This Ostrom server keeps no cloud session labels")
+        assertEquals(64, ostrom("remote", "start", "project", "--label", "Task=1"))
+        assertErr("--label: label key \"Task\"")
+        assertTrue(fake.created.isEmpty() && fake.folders.isEmpty(), "Nothing created, no folder added")
+        fake.labelsCapability = true
+        hostOnSleep("5e55i0n-1")
+        assertEquals(0, ostrom("remote", "start", "project", "--label", "task=1", "--label", "team=core"))
+        val body = fake.created.single().toString()
+        assertTrue(""""labels":{"task":"1","team":"core"}""" in body, body)
+    }
+
+    @Test
     fun startResumesAConversationOfThisDeviceThroughTheDaemonOnly() {
         claudeConversation("/work/acme/project")
         assertEquals(64, ostrom("remote", "start", "project", "--resume", conversation, "--agent", "codex"))
