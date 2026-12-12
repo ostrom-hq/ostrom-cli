@@ -36,7 +36,7 @@ class FailureNoticesTest {
         assertTrue(printed.contains("agentToken=<redacted>"))
         assertEquals(
             "RelayConfig(serverUrl=$SERVER/, agentToken=<redacted>, userAgent=$USER_AGENT, launchId=$LAUNCH, " +
-                "mcpServers=[github], inference=false, background=false)",
+                "mcpServers=[github], inference=false, background=false, sessions=false)",
             printed,
         )
     }

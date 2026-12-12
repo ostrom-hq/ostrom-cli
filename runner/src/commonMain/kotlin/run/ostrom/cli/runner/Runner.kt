@@ -370,7 +370,9 @@ class Runner(
         val asked = launch is RunnerLaunch.Opened && servers != null && CloudMcpSession.connects(config.agentCommand)
         val answered = if (asked) servers.available((launch as RunnerLaunch.Opened).agentToken) else emptySet()
         val names = answered.filterTo(mutableSetOf()) { it in CloudMcpSession.SERVERS }
-        val variables = CloudMcpSession.variables(config.agentCommand, config.binary, names)
+        val starts = setOfNotNull(CloudMcpSession.SESSIONS_STARTS.takeIf { it in answered })
+        val session = config.sessionId.toString()
+        val variables = CloudMcpSession.variables(config.agentCommand, config.binary, names + starts, session)
         if (variables != CloudMcpSession.NONE) log("mcp servers ${names.sorted()}")
         return names to variables
     }

@@ -36,6 +36,10 @@ import run.ostrom.cli.mcp.McpServerImpl
 import run.ostrom.cli.memory.MemoryDocs
 import run.ostrom.cli.memory.MemoryTools
 import run.ostrom.cli.memory.RelayMemoryApi
+import run.ostrom.cli.sessions.RelaySessionsApi
+import run.ostrom.cli.sessions.SessionsDocs
+import run.ostrom.cli.sessions.SessionsOptions
+import run.ostrom.cli.sessions.SessionsTools
 import run.ostrom.cli.todo.CommandCheck
 import run.ostrom.cli.todo.GitHub
 import run.ostrom.cli.todo.RelayTodoApi
@@ -267,7 +271,8 @@ class CliDependencies(
          * `ostrom mcp --session … --server <name>`: a stdio bridge to the relay for a relayed server; for the session
          * todo ([TODO_SERVER]) the server itself, served in this process, which calls the relay's todo routes and runs
          * the checks on this machine (docs/TODOS.md); for the memory ([MemoryDocs.LABEL]) likewise, through the relay's
-         * memory routes (docs/MEMORY.md).
+         * memory routes (docs/MEMORY.md); for the session tools ([SessionsDocs.LABEL]) likewise, through the relay's
+         * sessions routes, with the options of [BridgeTarget.arguments] (docs/SESSIONS.md).
          */
         internal fun mcpBridge(target: BridgeTarget, console: Console, environment: Environment): McpServer =
             when (target.server) {
@@ -283,8 +288,21 @@ class CliDependencies(
                         RelayMemoryApi(LoopbackHttpImpl(), target.port, target.token, RelayMemoryApi.START_MILLIS)
                     McpServerImpl(MemoryTools(api, start = start).dispatcher(BuildInfo.VERSION), console)
                 }
+                SessionsDocs.LABEL -> sessionsServer(target, console)
                 else -> McpBridge(target, LoopbackHttpImpl(), console)
             }
+
+        /** `ostrom-sessions`, or the refusal of options without a valid session (64). */
+        private fun sessionsServer(target: BridgeTarget, console: Console): McpServer {
+            val options = SessionsOptions.of(target.arguments) ?: return object : McpServer {
+                override fun serve(): Int {
+                    console.err("ostrom mcp: ${SessionsDocs.LABEL} needs a valid --cloud-session\n")
+                    return ExitCode.USAGE.code
+                }
+            }
+            val api = RelaySessionsApi(LoopbackHttpImpl(), target.port, target.token)
+            return McpServerImpl(SessionsTools(api, options).dispatcher(BuildInfo.VERSION), console)
+        }
 
         /** `ostrom wait`: asks through the relay of the session this process runs in. */
         private fun gateWait(environment: Environment, console: Console): GateWait {

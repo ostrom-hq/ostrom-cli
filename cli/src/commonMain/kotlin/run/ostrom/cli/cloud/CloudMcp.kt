@@ -16,6 +16,9 @@ import run.ostrom.cli.platform.ProcessCaptureImpl
 import run.ostrom.cli.runner.CloudMcpSession
 import run.ostrom.cli.runner.McpForwarder
 import run.ostrom.cli.runner.ServerHttp
+import run.ostrom.cli.sessions.RelaySessionsApi
+import run.ostrom.cli.sessions.SessionsOptions
+import run.ostrom.cli.sessions.SessionsTools
 import run.ostrom.cli.todo.CommandCheck
 import run.ostrom.cli.todo.GitHub
 import run.ostrom.cli.todo.RelayTodoApi
@@ -27,8 +30,9 @@ import run.ostrom.cli.todo.TodoTools
  * in the agent's container (TeamCode's `teamcode mcp …` in the pod), with the launch's agent token and the server's
  * URL the runner gave the agent (`OSTROM_AGENT_TOKEN`, `OSTROM_URL`). A server the server serves
  * ([CloudMcpSession.FORWARDED]: artifacts, waits, workflow delivery) is forwarded to its route; the memory's and the
- * todo's are served here, as `ostrom run` serves them, their calls made straight to the server ([ServerHttp]) instead
- * of through a local relay. No session id is sent: the server binds a cloud launch's agent token to its cloud session.
+ * todo's and the session tools' are served here, as `ostrom run` serves them, their calls made straight to the server
+ * ([ServerHttp]) instead of through a local relay. No session id is sent: the server binds a cloud launch's agent token
+ * to its cloud session (the session tools are told it, `--cloud-session`, only to mark it and never write to it).
  *
  * @param environment The process environment.
  * @param console Where the messages go (stdout) and the refusals (stderr).
@@ -46,7 +50,7 @@ class CloudMcp(
     /**
      * Serves until stdin ends.
      *
-     * @param args The arguments after `cloud mcp`: `--server <name>`.
+     * @param args The arguments after `cloud mcp`: `--server <name>`, and the session tools' own options.
      *
      * @return The exit code: 0, or 2 for an unknown server or a missing variable.
      */
@@ -67,17 +71,25 @@ class CloudMcp(
                     McpForwarder(client, url, route, token, read, console::data).serve()
                 }
                 // The memory or the todo, served here.
-                else -> McpServerImpl(dispatcher(name, ServerHttp(client, url), token), console, readLine).serve()
+                name == CloudMcpSession.SESSIONS && SessionsOptions.of(args) == null ->
+                    refuse("no valid --cloud-session")
+                else -> McpServerImpl(dispatcher(name, ServerHttp(client, url), token, args), console, readLine).serve()
             }
         }
     }
 
     /**
-     * The tools of a server served here: the todo, its checks run in the agent's container, or the memory.
+     * The tools of a server served here: the todo, its checks run in the agent's container, the memory, or the session
+     * tools with the options among [args].
      *
      * @throws IllegalStateException For another name: [serve] refuses it first.
      */
-    internal fun dispatcher(name: String?, http: ServerHttp, token: String): McpDispatcher = when (name) {
+    internal fun dispatcher(
+        name: String?,
+        http: ServerHttp,
+        token: String,
+        args: List<String> = emptyList(),
+    ): McpDispatcher = when (name) {
         CloudMcpSession.TODO -> {
             val capture = ProcessCaptureImpl()
             val checks = TodoChecks(GitHub(capture), CommandCheck(capture, environment.operatingSystem))
@@ -86,6 +98,10 @@ class CloudMcp(
         CloudMcpSession.MEMORY -> {
             val start = RelayMemoryApi(http, NO_PORT, token, RelayMemoryApi.START_MILLIS)
             MemoryTools(RelayMemoryApi(http, NO_PORT, token), start = start).dispatcher(version)
+        }
+        CloudMcpSession.SESSIONS -> {
+            val options = checkNotNull(SessionsOptions.of(args)) { "no valid --cloud-session" }
+            SessionsTools(RelaySessionsApi(http, NO_PORT, token), options).dispatcher(version)
         }
         else -> error("$name is not served here")
     }

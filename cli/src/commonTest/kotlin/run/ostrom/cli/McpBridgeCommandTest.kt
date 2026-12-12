@@ -19,6 +19,18 @@ class McpBridgeCommandTest : CliKit() {
         assertEquals(BridgeTarget(4100, "t", "github"), bridged.single())
         assertEquals(5, cli().run(arrayOf("mcp", "--session", "/tmp/run/session-env.json")))
         assertEquals("ostrom", bridged.last().server)
+        val sessions =
+            arrayOf("--server", "ostrom-sessions", "--cloud-session", "s-1", "--starts", "--inbox", "--agent", "codex")
+        assertEquals(5, cli().run(arrayOf("mcp", "--session", "/tmp/run/session-env.json") + sessions))
+        assertEquals(
+            BridgeTarget(
+                4100,
+                "t",
+                "ostrom-sessions",
+                listOf("--cloud-session", "s-1", "--agent", "codex", "--starts", "--inbox"),
+            ),
+            bridged.last(),
+        )
         assertEquals(66, cli().run(arrayOf("mcp", "--session", "/tmp/run/missing.json")))
         assertTrue(console.err.endsWith("ostrom mcp: no local relay in /tmp/run/missing.json\n"))
     }

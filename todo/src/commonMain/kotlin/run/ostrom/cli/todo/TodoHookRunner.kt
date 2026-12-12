@@ -44,14 +44,16 @@ class TodoHookRunner(
      * can reach it.
      *
      * @param then What runs when the hook lets the agent go on (`todo-stop --wake`: the hold for a wait's answer, given
-     * the same event on its stdin). The todo decides first: a stop it blocks is never held.
+     * the same event on its stdin). The todo decides first: a stop it blocks is never held, but what is already queued
+     * for the session (messages from other sessions, a late answer) goes with the todo's reason (TeamCode's
+     * `TodoStop.pending`), rather than waiting for a stop that passes.
      */
     @Suppress("TooGenericExceptionCaught")
     fun run(kind: String, then: ((Console) -> Int)?): Int {
         var event: StandardInput = StandardInput.Unavailable(StandardInputFailure.ERROR)
         val answer = try {
             event = console.readStandardInput(MAX_INPUT, READ_MILLIS)
-            (event as? StandardInput.Read)?.let { answer(kind, it.bytes.decodeToString()) }
+            (event as? StandardInput.Read)?.let { answer(kind, it.bytes.decodeToString(), then != null) }
         } catch (ignored: Throwable) { // not coroutine-reachable: the hook process's blocking entry, its own guard
             null
         }
@@ -62,13 +64,22 @@ class TodoHookRunner(
         return then?.invoke(Replayed(console, event)) ?: 0
     }
 
-    private fun answer(kind: String, input: String): String? {
+    private fun answer(kind: String, input: String, wake: Boolean): String? {
         val port = if (direct != null) NO_PORT else relayPort()
         val token = if (direct != null) direct.invoke().orEmpty().trim().ifEmpty { null } else relayToken()
         if (port == null || token == null) return null
         val hooks = RelayTodoHooks(http, port, token)
-        return if (kind == CONTEXT) todoContext(input, hooks::context) else stopped(input, hooks, port, token)
+        return if (kind == CONTEXT) todoContext(input, hooks::context) else blocked(input, hooks, port, token, wake)
     }
+
+    /**
+     * The Stop hook's block, with what is queued for the session under a local relay only (a cloud session's queue is
+     * its runner's to read).
+     */
+    private fun blocked(input: String, hooks: TodoHookApi, port: Int, token: String, wake: Boolean): String? =
+        stopped(input, hooks, port, token)?.let { blocked ->
+            if (wake && direct == null) withMessages(blocked, pendingMessages(http, port, token)) else blocked
+        }
 
     private fun stopped(input: String, hooks: TodoHookApi, port: Int, token: String): String? {
         val api = RelayTodoApi(http, port, token)

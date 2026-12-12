@@ -115,6 +115,57 @@ class TodoHookRunnerTest {
     }
 
     @Test
+    fun aMessageFromAnotherSessionGoesWithTheTodosBlock() {
+        val message =
+            "[Ostrom session message]\nfrom: ada\nsession: \"Ship the API\" (s2)\nmessage: m1\n\nThe API moved."
+        val relay = Relay { path ->
+            if (path == "/inbox") {
+                """{"open":false,"messages":[${kotlinx.serialization.json.JsonPrimitive(message)},1]}"""
+            } else {
+                """{"action":"block","reason":"Item a is not done."}"""
+            }
+        }
+        val (code, out) = run(TodoHookRunner.STOP, """{"hook_event_name":"Stop"}""", relay, then = { 9 })
+        assertEquals(0, code, "a blocked stop is never held")
+        val reason = kotlinx.serialization.json.Json.parseToJsonElement(out).let {
+            (it as kotlinx.serialization.json.JsonObject)["reason"].toString()
+        }
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("Item a is not done.\n\n$message").toString(), reason)
+        val inbox = relay.sent.last().second
+        assertEquals("POST /inbox Bearer hooks-cap", "${inbox.method} ${inbox.path} ${inbox.headers["Authorization"]}")
+        // without --wake the inbox is not read: the stop is a plain todo stop
+        relay.sent.clear()
+        run(TodoHookRunner.STOP, """{"hook_event_name":"Stop"}""", relay)
+        assertFalse(relay.sent.any { it.second.path == "/inbox" })
+    }
+
+    @Test
+    fun theTodosBlockIsGivenAsItIsWhenNothingCanBeAdded() {
+        val block = """{"decision":"block","reason":"r"}"""
+        assertEquals(block, withMessages(block, emptyList()))
+        assertEquals("not json", withMessages("not json", listOf("m")))
+        assertEquals("""{"decision":"block"}""", withMessages("""{"decision":"block"}""", listOf("m")))
+        assertEquals("""{"reason":1}""", withMessages("""{"reason":1}""", listOf("m")))
+        val failing = object : LoopbackHttp {
+            override fun exchange(port: Int, request: LoopbackRequest, timeoutMillis: Int) =
+                Result.failure<LoopbackResponse>(IllegalStateException("down"))
+        }
+        assertEquals(emptyList(), pendingMessages(failing, 1, "t"), "a relay that cannot be asked leaves them queued")
+        val refusing = object : LoopbackHttp {
+            override fun exchange(port: Int, request: LoopbackRequest, timeoutMillis: Int) =
+                Result.success(LoopbackResponse(403, """{"messages":["x"]}"""))
+        }
+        assertEquals(emptyList(), pendingMessages(refusing, 1, "t"))
+        val informational = object : LoopbackHttp {
+            override fun exchange(port: Int, request: LoopbackRequest, timeoutMillis: Int) =
+                Result.success(LoopbackResponse(103, """{"messages":["x"]}"""))
+        }
+        assertEquals(emptyList(), pendingMessages(informational, 1, "t"))
+        assertEquals(emptyList(), pendingMessages(Relay { "[]" }, 1, "t"))
+        assertEquals(emptyList(), pendingMessages(Relay { "nope" }, 1, "t"))
+    }
+
+    @Test
     fun theContextHookPrintsTheBlockAfterACompaction() {
         val relay = Relay { """{"text":"The list"}""" }
         val (code, out) = run(TodoHookRunner.CONTEXT, """{"source":"compact"}""", relay)
@@ -152,13 +203,19 @@ class TodoHookRunnerTest {
         assertEquals(setOf("todo-stop", "todo-context"), TodoHookRunner.KINDS)
     }
 
-    private fun direct(token: String?, kind: String, relay: Relay, event: String = "{}"): Pair<Int, String> {
+    private fun direct(
+        token: String?,
+        kind: String,
+        relay: Relay,
+        event: String = "{}",
+        then: ((Console) -> Int)? = null,
+    ): Pair<Int, String> {
         val console = HookConsole(StandardInput.Read(event.encodeToByteArray()))
         // no relay variable, no token file: only the agent token reaches the server
         val capture = FakeCapture()
         val variables = Variables(emptyMap())
         val runner = TodoHookRunner(console, variables, files, relay, capture, Dispatchers.Unconfined) { token }
-        return runner.run(kind, null) to console.out.toString()
+        return runner.run(kind, then) to console.out.toString()
     }
 
     @Test
@@ -172,6 +229,9 @@ class TodoHookRunnerTest {
         val context = Relay { """{"text":"The list"}""" }
         assertEquals(0, direct("agent-token", TodoHookRunner.CONTEXT, context, """{"source":"compact"}""").first)
         assertEquals("/api/v1/todos/session/context", context.sent.single().second.path)
+        relay.sent.clear()
+        assertEquals(0 to blocked, direct("agent-token", TodoHookRunner.STOP, relay, then = { 9 }))
+        assertEquals(1, relay.sent.size, "a cloud session's queue is its runner's: no inbox read")
     }
 
     @Test

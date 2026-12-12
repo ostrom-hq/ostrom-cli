@@ -18,8 +18,15 @@ import kotlinx.serialization.json.JsonPrimitive
  * @property port The relay's port on 127.0.0.1.
  * @property token The relay's capability for this launch (`OSTROM_RELAY_TOKEN`).
  * @property server The relayed MCP server, served by the relay under `/mcp/<server>`.
+ * @property arguments The options of a server this binary serves itself (`ostrom-sessions`: its session, whether it
+ * starts sessions, whether it reads its inbox), as the command line gave them.
  */
-data class BridgeTarget(val port: Int, val token: String, val server: String) {
+data class BridgeTarget(
+    val port: Int,
+    val token: String,
+    val server: String,
+    val arguments: List<String> = emptyList(),
+) {
     override fun toString() = "BridgeTarget(port=$port, token=***, server=$server)"
 
     /** Reads the target from the session's settings (`session-env.json`). */

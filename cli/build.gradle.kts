@@ -151,6 +151,7 @@ kotlin {
                 implementation(projects.relay)
                 implementation(projects.todo)
                 implementation(projects.memory)
+                implementation(projects.sessions)
                 implementation(projects.runner)
                 implementation(libs.clikt)
                 implementation(libs.ktor.client.core)

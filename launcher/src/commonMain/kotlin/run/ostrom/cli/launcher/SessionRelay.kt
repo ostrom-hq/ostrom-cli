@@ -14,6 +14,8 @@ package run.ostrom.cli.launcher
  * @property gateCatalog The verified package's gate catalogue (`ostrom/gates.json`), which the relay answers from its
  * own memory (security audit S2-20); null without a package.
  * @property background True to send the agent's model calls as `x-ostrom-workload: background`.
+ * @property sessions True to relay the calls of `ostrom-sessions`: only when the launch has a cloud session (its local
+ * session), for which [agentToken] acts.
  */
 data class RelaySettings(
     val serverUrl: String,
@@ -24,6 +26,7 @@ data class RelaySettings(
     val inference: Boolean,
     val gateCatalog: String? = null,
     val background: Boolean = false,
+    val sessions: Boolean = false,
 )
 
 /** A running local relay on `127.0.0.1`; [close] stops it. */

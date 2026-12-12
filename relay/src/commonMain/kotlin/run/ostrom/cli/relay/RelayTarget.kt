@@ -50,6 +50,20 @@ internal sealed interface RelayTarget {
      */
     data object WorkflowPending : RelayTarget
 
+    /**
+     * A call of the agent's `ostrom-sessions` server ([RelayConfig.sessions]): the organization's directory, a message
+     * to another session, the owner's devices, a request to start a session. [SessionsForwarder] checks the query and
+     * the `Idempotency-Key` before anything reaches Ostrom.
+     */
+    data object Sessions : RelayTarget
+
+    /**
+     * `POST /inbox`: what is queued for the session the relay knows (messages from other sessions, a wait's answer),
+     * handed over once without waiting (`POST /api/v1/waits/wake` with `waitMillis` 0). The Stop hook reads it with the
+     * hooks' capability; the agent's `list_messages` with its own, only when [agentMayRead] ([RelayConfig.sessions]).
+     */
+    data class Inbox(val agentMayRead: Boolean) : RelayTarget
+
     /** `GET /api/v1/gates/catalog`, answered with the package's verified [catalog] without leaving the machine. */
     data class Catalog(val catalog: String) : RelayTarget
 
@@ -87,6 +101,7 @@ internal val SESSION_REOPEN = Regex("/api/v1/sessions/$SESSION/reopen")
 private const val API_PREFIX = "/api/v1/"
 private const val MCP_PREFIX = "/mcp/"
 internal const val ACTIVITY = "/activity"
+internal const val INBOX = "/inbox"
 internal const val GUIDANCE = "/guidance"
 private const val GATE_CATALOG = "/api/v1/gates/catalog"
 internal const val WAITS_WAKE = "/api/v1/waits/wake"
@@ -127,6 +142,14 @@ private val MEMORY_ENTRY = Regex("$MEMORY_ROOT/($ID)")
 private val MEMORY_RESERVED = setOf("index", "search", "proposals", "curation", "reviews", "superseded")
 private val MEMORY_ENTRY_METHODS = setOf(HttpMethod.Get, HttpMethod.Patch, HttpMethod.Delete)
 
+/**
+ * The calls of `ostrom-sessions` (TeamCode's `SESSIONS_RELAY_ROUTES`), and nothing else: the directory, a message to
+ * another session, the devices, a request to start a session. Reading, pausing, renaming or ending a session, its
+ * transcript and anything about a device beyond the list are absent.
+ */
+internal const val CLOUD_SESSIONS = "/api/v1/cloud/sessions"
+internal const val DEVICES = "/api/v1/devices"
+
 /** An MCP server name, as the server accepts it. */
 internal val MCP_SERVER_NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
@@ -137,7 +160,10 @@ private val INFERENCE_ROUTES = mapOf(
 )
 
 /** Resolves a request of the agent against the allow-list of [config]. */
-internal fun resolveTarget(method: HttpMethod, path: String, config: RelayConfig): RelayTarget = when {
+internal fun resolveTarget(method: HttpMethod, path: String, config: RelayConfig): RelayTarget =
+    sessionsTarget(method, path, config.sessions) ?: otherTarget(method, path, config)
+
+private fun otherTarget(method: HttpMethod, path: String, config: RelayConfig): RelayTarget = when {
     path == MEMORY_ROOT || path.startsWith("$MEMORY_ROOT/") -> memoryTarget(method, path)
     path.startsWith(API_PREFIX) -> hookTarget(method, path, config.gateCatalog)
     path.startsWith(MCP_PREFIX) -> mcpTarget(method, path.removePrefix(MCP_PREFIX), config.mcpServers)
@@ -201,12 +227,15 @@ private fun inferenceTarget(method: HttpMethod, path: String): RelayTarget {
  * (`GET /api/v1/gates/{id}`, which `ostrom wait` calls from the agent's shell): it neither asks, consumes nor closes
  * anything. The agent's opens the todo routes its `ostrom-todo` server calls, never the Stop hook's (a stop, a hook
  * error) nor the reminder block, nor the workflow step's question (`WorkflowPending`). The memory routes are the
- * agent's tools' only: no hook reads or writes the memory. Off the allow-list, either gets its 404.
+ * agent's tools' only: no hook reads or writes the memory, nor calls `ostrom-sessions`' routes. The inbox is the Stop
+ * hook's, and the agent's when the relay carries `ostrom-sessions`. Off the allow-list, either gets its 404.
  */
 internal fun opens(target: RelayTarget, hooks: Boolean, client: Boolean): Boolean = when (target) {
     is RelayTarget.Hook -> hooks || client && target.longPoll
     is RelayTarget.Todo -> hooks || client && !target.hooksOnly
+    is RelayTarget.Inbox -> hooks || client && target.agentMayRead
     is RelayTarget.Catalog, RelayTarget.SignedCatalog, RelayTarget.Wake, RelayTarget.WorkflowPending -> hooks
     RelayTarget.NotFound, RelayTarget.Activity, RelayTarget.Guidance -> true
-    is RelayTarget.Mcp, is RelayTarget.Inference, RelayTarget.McpMethodNotAllowed, RelayTarget.Memory -> client
+    is RelayTarget.Mcp, is RelayTarget.Inference, RelayTarget.McpMethodNotAllowed -> client
+    RelayTarget.Memory, RelayTarget.Sessions -> client
 }

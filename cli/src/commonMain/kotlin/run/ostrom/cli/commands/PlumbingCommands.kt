@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.restrictTo
@@ -67,8 +68,13 @@ class McpCommand(private val dependencies: CliDependencies) : CliktCommand(name 
     private val session by option("--session", help = "The session's settings (session-env.json): bridge to its relay")
     private val server by option(
         "--server",
-        help = "The relayed MCP server to bridge to (ostrom-todo, ostrom-memory: served here)",
+        help = "The relayed MCP server to bridge to (ostrom-todo, ostrom-memory, ostrom-sessions: served here)",
     ).default("ostrom")
+    private val cloudSession by option("--cloud-session", help = "ostrom-sessions: the cloud session the agent runs in")
+    private val starts by option("--starts", help = "ostrom-sessions: offer start_session").flag()
+    private val inbox by option("--inbox", help = "ostrom-sessions: offer list_messages (no Stop hook reads them)")
+        .flag()
+    private val agent by option("--agent", help = "ostrom-sessions: this session's agent, the default of a start")
     private val org by orgOption()
     private val json by jsonFlag()
 
@@ -85,7 +91,12 @@ class McpCommand(private val dependencies: CliDependencies) : CliktCommand(name 
         }
         val settings = session
         if (settings == null) throw ProgramResult(dependencies.mcpServer().serve())
-        val target = BridgeTarget.of(dependencies.files.read(settings), server)
+        val own = listOfNotNull(
+            cloudSession?.let { listOf("--cloud-session", it) },
+            agent?.let { listOf("--agent", it) },
+        )
+            .flatten() + listOfNotNull("--starts".takeIf { starts }, "--inbox".takeIf { inbox })
+        val target = BridgeTarget.of(dependencies.files.read(settings), server)?.copy(arguments = own)
         if (target == null) {
             dependencies.console.err("ostrom mcp: no local relay in $settings\n")
             throw ProgramResult(ExitCode.NOT_FOUND.code)
